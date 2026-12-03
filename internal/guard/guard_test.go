@@ -383,6 +383,8 @@ func TestRedactorRecognisesTokenShapes(t *testing.T) {
 		"anthropic": "sk-ant-api03-abcdefghijklmnopqrstuvwxyz",
 		"github":    "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
 		"slack":     "xoxb-1234567890-abcdefghij",
+		"slackapp":  "xapp-" + "1-A0123456789-1234567890123-abcdef0123456789abcdef", // split like the others
+		"meta":      "EAA" + "GabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
 		"aws":       "AKIAABCDEFGHIJKLMNOP",
 		"google":    "AIzaSyA-abcdefghijklmnopqrstuvwxyz01234",
 		"jwt":       "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop",
@@ -400,7 +402,7 @@ func TestRedactorRecognisesTokenShapes(t *testing.T) {
 	// And leaves ordinary text and code alone.
 	for _, plain := range []string{
 		"the sky is blue", "git commit -m 'fix: sk-learn import'", "see https://example.com/path?x=1", "version 1.2.3-rc1",
-		"12:34:56 is the time", "AKIA is a prefix", "token_count = 42", "a Bearer of news",
+		"12:34:56 is the time", "AKIA is a prefix", "EAAB is short", "an xapp- prefix alone", "token_count = 42", "a Bearer of news",
 	} {
 		if got := r.Scrub(plain); got != plain {
 			t.Errorf("%q was changed to %q", plain, got)

@@ -800,7 +800,13 @@ func TestChatTokensAreSavedForARestart(t *testing.T) {
 	if err := json.Unmarshal(b, &view); err != nil {
 		t.Fatalf("bad settings json: %v", err)
 	}
-	if len(view.Chats) != 3 || !view.Chats[0].Connected || view.Chats[0].Source != "settings" || view.Chats[1].Connected || !view.Chats[2].Connected || view.Chats[2].Source != "settings" {
+	by := map[string]string{} // service -> "connected via source", for the ones that are connected
+	for _, c := range view.Chats {
+		if c.Connected {
+			by[c.Service] = c.Source
+		}
+	}
+	if len(by) != 2 || by["telegram"] != "settings" || by["x"] != "settings" {
 		t.Fatalf("%+v", view.Chats)
 	}
 }

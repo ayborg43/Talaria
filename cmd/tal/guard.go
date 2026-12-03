@@ -59,6 +59,10 @@ func buildFence(cfg *config.Config, cfgPath, home string) *execenv.Fence {
 	add(cfg.Telegram.TokenEnv)
 	add(cfg.Discord.TokenEnv)
 	add(cfg.X.TokenEnv)
+	for _, n := range []string{cfg.Slack.TokenEnv, cfg.Slack.AppTokenEnv, cfg.WhatsApp.TokenEnv, cfg.WhatsApp.AppSecretEnv, cfg.WhatsApp.VerifyTokenEnv,
+		"TALARIA_SLACK_TOKEN", "TALARIA_SLACK_APP_TOKEN", "TALARIA_WHATSAPP_TOKEN", "TALARIA_WHATSAPP_APP_SECRET", "TALARIA_WHATSAPP_VERIFY_TOKEN"} {
+		add(n)
+	}
 	for _, n := range calendarEnvDeny(cfg) { // the addresses of private calendars are secrets too
 		add(n)
 	}
@@ -97,7 +101,8 @@ func collectSecrets(cfg *config.Config, getenv func(string) string, environ []st
 			secrets = append(secrets, r.APIKey)
 		}
 	}
-	secrets = append(secrets, cfg.TelegramToken(getenv), cfg.DiscordToken(getenv), cfg.XToken(getenv), getenv("TALARIA_API_KEY"))
+	secrets = append(secrets, cfg.TelegramToken(getenv), cfg.DiscordToken(getenv), cfg.XToken(getenv), getenv("TALARIA_API_KEY"),
+		cfg.SlackToken(getenv), cfg.SlackAppToken(getenv), cfg.WhatsAppToken(getenv), cfg.WhatsAppAppSecret(getenv), cfg.WhatsAppVerifyToken(getenv))
 	if p := strings.TrimSpace(cfg.Email.Password); p != "" {
 		secrets = append(secrets, p, strings.Join(strings.Fields(p), ""))
 	}

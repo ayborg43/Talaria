@@ -184,19 +184,23 @@ type Telegram = ChatGateway
 // StreamReplies reports whether replies are shown as they are written.
 func (g ChatGateway) StreamReplies() bool { return g.Stream == nil || *g.Stream }
 
-// token resolves the bot token: the service's variable, else the variable
-// named by token_env, else the inline token.
 // token returns the bot token: what Settings saved wins, so it takes effect;
 // the environment is the fallback for deployments that set it there.
 func (g ChatGateway) token(getenv func(string) string, envVar string) string {
-	if g.Token != "" {
-		return g.Token
+	return secretFrom(g.Token, g.TokenEnv, getenv, envVar)
+}
+
+// secretFrom resolves one secret: the value saved in the file, else the variable the service always reads, else the
+// variable the file names.
+func secretFrom(saved, namedEnv string, getenv func(string) string, envVar string) string {
+	if saved != "" {
+		return saved
 	}
 	if v := getenv(envVar); v != "" {
 		return v
 	}
-	if g.TokenEnv != "" {
-		if v := getenv(g.TokenEnv); v != "" {
+	if namedEnv != "" {
+		if v := getenv(namedEnv); v != "" {
 			return v
 		}
 	}
@@ -246,6 +250,82 @@ func (u UserIDs) MarshalJSON() ([]byte, error) {
 // Discord holds the Discord gateway's settings. The TALARIA_DISCORD_*
 // environment variables override these.
 type Discord = ChatGateway
+
+// Slack holds the Slack gateway's settings. It connects out over Socket Mode, so it needs two tokens: the bot token
+// (xoxb-) and an app-level token (xapp-) with the connections:write scope. The TALARIA_SLACK_* environment variables
+// are the fallback for each.
+type Slack struct {
+	Token       string `json:"token,omitempty"`
+	TokenEnv    string `json:"token_env,omitempty"`
+	AppToken    string `json:"app_token,omitempty"`
+	AppTokenEnv string `json:"app_token_env,omitempty"`
+	// AllowedUsers are Slack member IDs (U01ABCDEF2G), found under a profile's "Copy member ID".
+	AllowedUsers []string `json:"allowed_users,omitempty"`
+	// Stream shows replies as they are written, by editing a message in place. On unless set to false.
+	Stream       *bool    `json:"stream,omitempty"`
+	Environments []string `json:"environments,omitempty"`
+}
+
+// StreamReplies reports whether replies are shown as they are written.
+func (g Slack) StreamReplies() bool { return g.Stream == nil || *g.Stream }
+
+// WhatsApp holds the WhatsApp Business Cloud API gateway's settings. Meta calls Talaria's web address with each
+// message, so it needs the web app on a public https address. The TALARIA_WHATSAPP_* environment variables are the
+// fallback for each.
+type WhatsApp struct {
+	Token          string `json:"token,omitempty"` // the access token
+	TokenEnv       string `json:"token_env,omitempty"`
+	PhoneID        string `json:"phone_id,omitempty"` // the phone number ID (not the number)
+	AppSecret      string `json:"app_secret,omitempty"`
+	AppSecretEnv   string `json:"app_secret_env,omitempty"`
+	VerifyToken    string `json:"verify_token,omitempty"` // any string; Meta is told the same one
+	VerifyTokenEnv string `json:"verify_token_env,omitempty"`
+	// AllowedUsers are phone numbers, with the country code and no plus sign.
+	AllowedUsers Phones   `json:"allowed_users,omitempty"`
+	Environments []string `json:"environments,omitempty"`
+}
+
+// Phones is a list of phone numbers as WhatsApp names its users: digits with the country code. The file may write each
+// as a number or a string, and a string may carry the "+" and the spaces people type.
+type Phones []int64
+
+// ParsePhone reads one phone number: "+234 801 234 5678", "2348012345678" and so on.
+func ParsePhone(text string) (int64, error) {
+	trimmed := strings.Trim(strings.TrimSpace(text), `"`)
+	if strings.HasPrefix(trimmed, "-") {
+		return 0, fmt.Errorf("%q is not a phone number (digits with the country code, like 2348012345678)", text)
+	}
+	clean := strings.Map(func(r rune) rune {
+		if r == '+' || r == ' ' || r == '-' || r == '(' || r == ')' || r == '.' {
+			return -1
+		}
+		return r
+	}, trimmed)
+	n, err := strconv.ParseInt(clean, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%q is not a phone number (digits with the country code, like 2348012345678)", text)
+	}
+	return n, nil
+}
+
+func (p *Phones) UnmarshalJSON(raw []byte) error {
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return fmt.Errorf("a list of phone numbers: %w", err)
+	}
+	out := make(Phones, 0, len(items))
+	for _, it := range items {
+		n, err := ParsePhone(string(it))
+		if err != nil {
+			return err
+		}
+		out = append(out, n)
+	}
+	*p = out
+	return nil
+}
+
+func (p Phones) MarshalJSON() ([]byte, error) { return UserIDs(p).MarshalJSON() }
 
 // X holds the X account's settings. The TALARIA_X_* environment variables
 // override these. The token is a user-context access token: it reads the
@@ -528,6 +608,8 @@ type Config struct {
 	DocSearch DocSearch `json:"docsearch,omitzero"`
 	Telegram  Telegram  `json:"telegram,omitzero"`
 	Discord   Discord   `json:"discord,omitzero"`
+	Slack     Slack     `json:"slack,omitzero"`
+	WhatsApp  WhatsApp  `json:"whatsapp,omitzero"`
 	X         X         `json:"x,omitzero"`
 	Policy    Policy    `json:"policy,omitzero"`
 	Browser   Browser   `json:"browser,omitzero"`
@@ -644,7 +726,7 @@ func (c *Config) validate(path string) error {
 	for _, svc := range []struct {
 		name string
 		envs []string
-	}{{"telegram", c.Telegram.Environments}, {"discord", c.Discord.Environments}} {
+	}{{"telegram", c.Telegram.Environments}, {"discord", c.Discord.Environments}, {"slack", c.Slack.Environments}, {"whatsapp", c.WhatsApp.Environments}} {
 		for _, n := range svc.envs {
 			if _, defined := c.Environments[n]; n != execenv.LocalName && !defined {
 				return fmt.Errorf("%s: %s.environments lists %q, which is not defined (environments: %s)", path, svc.name, n, c.environmentList())
@@ -732,7 +814,8 @@ func (c *Config) addBuiltins() {
 }
 
 func (c *Config) hasInlineSecrets() bool {
-	if c.Telegram.Token != "" || c.Discord.Token != "" || c.X.Token != "" {
+	if c.Telegram.Token != "" || c.Discord.Token != "" || c.X.Token != "" || c.Slack.Token != "" || c.Slack.AppToken != "" ||
+		c.WhatsApp.Token != "" || c.WhatsApp.AppSecret != "" || c.WhatsApp.VerifyToken != "" {
 		return true
 	}
 	if c.Email.Password != "" {
@@ -1183,6 +1266,37 @@ func (c *Config) DiscordToken(getenv func(string) string) string {
 	return c.Discord.token(getenv, "TALARIA_DISCORD_TOKEN")
 }
 
+// SlackToken returns the bot token (xoxb-): slack.token when set, else TALARIA_SLACK_TOKEN, else the variable named by
+// slack.token_env.
+func (c *Config) SlackToken(getenv func(string) string) string {
+	return secretFrom(c.Slack.Token, c.Slack.TokenEnv, getenv, "TALARIA_SLACK_TOKEN")
+}
+
+// SlackAppToken returns the app-level token (xapp-) Socket Mode connects with.
+func (c *Config) SlackAppToken(getenv func(string) string) string {
+	return secretFrom(c.Slack.AppToken, c.Slack.AppTokenEnv, getenv, "TALARIA_SLACK_APP_TOKEN")
+}
+
+// WhatsAppToken returns the Cloud API access token.
+func (c *Config) WhatsAppToken(getenv func(string) string) string {
+	return secretFrom(c.WhatsApp.Token, c.WhatsApp.TokenEnv, getenv, "TALARIA_WHATSAPP_TOKEN")
+}
+
+// WhatsAppPhoneID returns the ID of the business phone number messages are sent from.
+func (c *Config) WhatsAppPhoneID(getenv func(string) string) string {
+	return strings.TrimSpace(secretFrom(c.WhatsApp.PhoneID, "", getenv, "TALARIA_WHATSAPP_PHONE_ID"))
+}
+
+// WhatsAppAppSecret returns the app secret that Meta signs each call to the webhook with.
+func (c *Config) WhatsAppAppSecret(getenv func(string) string) string {
+	return secretFrom(c.WhatsApp.AppSecret, c.WhatsApp.AppSecretEnv, getenv, "TALARIA_WHATSAPP_APP_SECRET")
+}
+
+// WhatsAppVerifyToken returns the string Meta sends back when it checks the webhook's address.
+func (c *Config) WhatsAppVerifyToken(getenv func(string) string) string {
+	return secretFrom(c.WhatsApp.VerifyToken, c.WhatsApp.VerifyTokenEnv, getenv, "TALARIA_WHATSAPP_VERIFY_TOKEN")
+}
+
 // XToken returns the X access token: x.token when set, else TALARIA_X_TOKEN,
 // else the variable named by x.token_env.
 func (c *Config) XToken(getenv func(string) string) string {
@@ -1238,6 +1352,18 @@ const Example = `{
     "token_env": "TALARIA_DISCORD_TOKEN",
     "allowed_users": [],
     "stream": true
+  },
+  "slack": {
+    "token_env": "TALARIA_SLACK_TOKEN",
+    "app_token_env": "TALARIA_SLACK_APP_TOKEN",
+    "allowed_users": [],
+    "stream": true
+  },
+  "whatsapp": {
+    "token_env": "TALARIA_WHATSAPP_TOKEN",
+    "app_secret_env": "TALARIA_WHATSAPP_APP_SECRET",
+    "verify_token_env": "TALARIA_WHATSAPP_VERIFY_TOKEN",
+    "allowed_users": []
   },
   "x": {
     "token_env": "TALARIA_X_TOKEN"

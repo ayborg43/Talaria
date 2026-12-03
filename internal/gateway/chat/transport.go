@@ -49,6 +49,13 @@ type Transport interface {
 	SendApproval(ctx context.Context, chat int64, text, token string, always bool) (msg int64, err error)
 }
 
+// IDFormatter is an optional extra for a Transport whose people are not numbered the way the engine counts them. The
+// engine identifies a person by an int64; a service that names people another way (Slack's U01ABC2DEF) converts to and
+// from that number, and this says how to show one to a person, for /whoami and for the owner's allowlist.
+type IDFormatter interface {
+	FormatID(id int64) string
+}
+
 // ToolWatcher is an optional extra for a Transport that shows tool calls as they happen. The engine
 // reports each call of a chat's agent: ToolStart just before it runs (after any approval), and ToolEnd
 // with its result, where a result starting "error: " is a failure.

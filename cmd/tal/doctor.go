@@ -88,6 +88,43 @@ func runDoctor(cfg *config.Config, cfgPath, home string, getenv func(string) str
 		services++
 		checkAllowed(out, "Discord", len(discordAllowed(cfg, getenv)), ok, note, bad)
 	}
+	if bot, app := cfg.SlackToken(getenv), cfg.SlackAppToken(getenv); bot != "" || app != "" {
+		services++
+		switch {
+		case bot == "" || app == "":
+			bad("Slack needs both TALARIA_SLACK_TOKEN (xoxb-) and TALARIA_SLACK_APP_TOKEN (xapp-)")
+		default:
+			if !strings.HasPrefix(bot, "xoxb-") {
+				bad("Slack: the bot token should start with xoxb- (this one does not: is it the app token, or a user token?)")
+			}
+			if !strings.HasPrefix(app, "xapp-") {
+				bad("Slack: the app-level token should start with xapp- and have the connections:write scope")
+			}
+			allowed, err := slackAllowlist(getenv, cfg.Slack.AllowedUsers)
+			if err != nil {
+				bad("%v", err)
+			} else {
+				checkAllowed(out, "Slack", len(allowed), ok, note, bad)
+			}
+		}
+	}
+	if cfg.WhatsAppToken(getenv) != "" {
+		services++
+		_, _, webOn := webConfig(getenv)
+		if missing := whatsAppMissing(cfg, getenv, webOn); len(missing) > 0 {
+			bad("WhatsApp also needs %s", strings.Join(missing, ", "))
+		} else {
+			allowed, err := phoneAllowlist(getenv, "TALARIA_WHATSAPP_ALLOWED_USERS", cfg.WhatsApp.AllowedUsers)
+			if err != nil {
+				bad("%v", err)
+			} else {
+				checkAllowed(out, "WhatsApp", len(allowed), ok, note, bad)
+			}
+			if set, _, _ := webConfig(getenv); set.PublicURL == "" {
+				note("WhatsApp: TALARIA_WEB_PUBLIC_URL is not set, so Meta has no https address to call (its webhook is %s there)", whatsAppPath)
+			}
+		}
+	}
 	if cfg.XToken(getenv) != "" {
 		ok("X is signed in, so the agent can read mentions and post (asking first)")
 	}
@@ -263,6 +300,12 @@ func usedEnvironments(cfg *config.Config, getenv func(string) string) []string {
 		add(n)
 	}
 	for _, n := range cfg.Discord.Environments {
+		add(n)
+	}
+	for _, n := range cfg.Slack.Environments {
+		add(n)
+	}
+	for _, n := range cfg.WhatsApp.Environments {
 		add(n)
 	}
 	return out

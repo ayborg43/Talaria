@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,7 +32,9 @@ import (
 	"talaria/internal/execenv"
 	"talaria/internal/gateway/chat"
 	"talaria/internal/gateway/discord"
+	"talaria/internal/gateway/slack"
 	"talaria/internal/gateway/telegram"
+	"talaria/internal/gateway/whatsapp"
 	"talaria/internal/guard"
 	"talaria/internal/metrics"
 	"talaria/internal/ops"
@@ -105,6 +108,12 @@ func switchableBy(cfg *config.Config, name string) string {
 	if slices.Contains(cfg.Discord.Environments, name) {
 		who = append(who, "Discord")
 	}
+	if slices.Contains(cfg.Slack.Environments, name) {
+		who = append(who, "Slack")
+	}
+	if slices.Contains(cfg.WhatsApp.Environments, name) {
+		who = append(who, "WhatsApp")
+	}
 	if len(who) == 0 {
 		return ""
 	}
@@ -144,6 +153,45 @@ func serviceAllowlist(getenv func(string) string, envVar string, fromConfig []in
 	return allowed, nil
 }
 
+// phoneAllowlist is serviceAllowlist for WhatsApp, whose users are phone numbers: the variable may write them with a
+// plus sign and spaces.
+func phoneAllowlist(getenv func(string) string, envVar string, fromConfig config.Phones) (map[int64]bool, error) {
+	allowed := map[int64]bool{}
+	if v := getenv(envVar); v != "" {
+		for _, f := range strings.Split(v, ",") {
+			if strings.TrimSpace(f) == "" {
+				continue
+			}
+			n, err := config.ParsePhone(f)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", envVar, err)
+			}
+			allowed[n] = true
+		}
+		return allowed, nil
+	}
+	for _, n := range fromConfig {
+		allowed[n] = true
+	}
+	return allowed, nil
+}
+
+// slackAllowlist is serviceAllowlist for Slack, whose users are member IDs like U01ABCDEF2G.
+func slackAllowlist(getenv func(string) string, fromConfig []string) (map[int64]bool, error) {
+	if v := getenv("TALARIA_SLACK_ALLOWED_USERS"); v != "" {
+		allowed, err := slack.ParseUsers(v)
+		if err != nil {
+			return nil, fmt.Errorf("TALARIA_SLACK_ALLOWED_USERS: %w", err)
+		}
+		return allowed, nil
+	}
+	allowed, err := slack.UsersFrom(fromConfig)
+	if err != nil {
+		return nil, fmt.Errorf("slack.allowed_users: %w", err)
+	}
+	return allowed, nil
+}
+
 func orNotSet(s string) string {
 	if s == "" {
 		return "not set"
@@ -156,10 +204,21 @@ func onOff(b bool) string { return map[bool]string{true: "on", false: "off"}[b] 
 func runGateway(c *cli) error {
 	ctx := c.ctx
 	tgToken, dcToken := c.cfg.TelegramToken(c.getenv), c.cfg.DiscordToken(c.getenv)
+	slBot, slApp := c.cfg.SlackToken(c.getenv), c.cfg.SlackAppToken(c.getenv)
+	waToken := c.cfg.WhatsAppToken(c.getenv)
 	webSet, webProblems, webOn := webConfig(c.getenv)
-	if tgToken == "" && dcToken == "" && !webOn {
+	if tgToken == "" && dcToken == "" && slBot == "" && slApp == "" && waToken == "" && !webOn {
 		return errors.New("set TALARIA_TELEGRAM_TOKEN to the token from @BotFather, TALARIA_DISCORD_TOKEN to a Discord bot's token, " +
+			"TALARIA_SLACK_TOKEN and TALARIA_SLACK_APP_TOKEN for Slack, TALARIA_WHATSAPP_TOKEN for WhatsApp, " +
 			"or TALARIA_WEB_PASSWORD to serve the web app (or telegram.token_env / discord.token_env in the config file)")
+	}
+	if (slBot == "") != (slApp == "") {
+		return errors.New("Slack needs both tokens: TALARIA_SLACK_TOKEN (the bot token, xoxb-) and TALARIA_SLACK_APP_TOKEN (the app-level token, xapp-, with connections:write)")
+	}
+	if waToken != "" {
+		if missing := whatsAppMissing(c.cfg, c.getenv, webOn); len(missing) > 0 {
+			return errors.New("WhatsApp also needs " + strings.Join(missing, ", "))
+		}
 	}
 	if len(webProblems) > 0 {
 		return errors.New(strings.Join(webProblems, "; "))
@@ -174,7 +233,7 @@ func runGateway(c *cli) error {
 		envDesc = c.env.Describe()
 	}
 	var pool *execenv.Pool
-	if len(c.cfg.Telegram.Environments) > 0 || len(c.cfg.Discord.Environments) > 0 {
+	if len(c.cfg.Telegram.Environments) > 0 || len(c.cfg.Discord.Environments) > 0 || len(c.cfg.Slack.Environments) > 0 || len(c.cfg.WhatsApp.Environments) > 0 {
 		pool = gatewayPool(c.cfg, c.defEnv, c.env, buildFence(c.cfg, config.Path(c.home, c.getenv), c.home), c.getenv, c.log)
 		defer pool.Close() // stops every environment the chats started, and the default one too
 	}
@@ -446,6 +505,106 @@ func runGateway(c *cli) error {
 		services = append(services, s)
 	}
 
+	if slBot != "" {
+		allowed, err := slackAllowlist(c.getenv, c.cfg.Slack.AllowedUsers)
+		if err != nil {
+			return err
+		}
+		api := slack.NewAPI(slBot, slApp)
+		if base := c.getenv("TALARIA_SLACK_API_BASE"); base != "" { // a test double
+			api.Base = strings.TrimRight(base, "/")
+		}
+		me, err := api.AuthTest(ctx)
+		if err != nil {
+			return fmt.Errorf("slack rejected the bot token: %w", err)
+		}
+		if len(allowed) == 0 {
+			logf("slack: setup mode: TALARIA_SLACK_ALLOWED_USERS is empty, so the agent is disabled.")
+			logf("slack: send %s a direct message saying !whoami to get your member ID, then restart with it set.", me.User)
+		} else {
+			logf("slack: serving %s in %s for %d allowed user(s), default profile %s (%s), streaming %s",
+				me.User, orNotSet(me.Team), len(allowed), c.res.Name, c.res.Model, onOff(c.cfg.Slack.StreamReplies()))
+			sharedWarning(len(allowed), func(m string) { logf("slack: %s", m) })
+		}
+
+		s := &service{name: "slack", allowed: allowed, markdown: true}
+		s.envs = gatewayEnvironments(c.cfg, c.cfg.Slack.Environments, c.defEnv, pool, c.rt.UseEnvironment)
+		g := &slack.Gateway{
+			API: api, BotID: me.UserID, Allowed: allowed, Logf: logf,
+			MessagesPerMinute: c.cfg.Limits.Messages(), Stream: c.cfg.Slack.StreamReplies(), Environment: envDesc, Environments: s.envs, Backends: backends,
+			Agents:     savedPersonas,
+			Prefs:      &chat.FilePrefs{Path: filepath.Join(c.home, "slack_chats.json")},
+			OutboxPath: filepath.Join(c.home, "outbox_slack.json"),
+		}
+		if !c.yolo {
+			g.HeldPath, g.Destructive = filepath.Join(c.home, "held_slack.json"), c.rt.AsksOnlyToDestroy()
+		}
+		if gd := c.rt.Guard(); gd != nil {
+			g.Permissions = guard.ChatPermissions{G: gd, Gateway: s.name}
+		}
+		if len(allowed) > 0 {
+			c.rt.SetFileSender(s.name, func(ctx context.Context, chatID int64, name string, data []byte) error {
+				return g.SendFile(ctx, chatID, name, data)
+			})
+		}
+		g.NewAgent = newAgent(s, slackNote, g.Selection)
+		s.run, s.send, s.selection = g.Run, g.Send, g.Selection
+		g.Commands, g.OnUserMessage, g.StopBackground = attach(s, logf)
+		services = append(services, s)
+	}
+
+	// waHandler is the webhook Meta calls with WhatsApp messages. It is served by the web app, below.
+	var waHandler http.Handler
+	if waToken != "" {
+		allowed, err := phoneAllowlist(c.getenv, "TALARIA_WHATSAPP_ALLOWED_USERS", c.cfg.WhatsApp.AllowedUsers)
+		if err != nil {
+			return err
+		}
+		api := whatsapp.NewAPI(waToken, c.cfg.WhatsAppPhoneID(c.getenv))
+		if base := c.getenv("TALARIA_WHATSAPP_API_BASE"); base != "" { // a test double
+			api.Base = strings.TrimRight(base, "/")
+		}
+		name, number, err := api.Me(ctx)
+		if err != nil {
+			return fmt.Errorf("whatsapp rejected the access token or phone number ID: %w", err)
+		}
+		if len(allowed) == 0 {
+			logf("whatsapp: setup mode: TALARIA_WHATSAPP_ALLOWED_USERS is empty, so the agent is disabled.")
+			logf("whatsapp: message %s (%s) with /whoami to get your number as the agent sees it, then restart with it set.", name, number)
+		} else {
+			logf("whatsapp: serving %s (%s) for %d allowed number(s), default profile %s (%s)", name, number, len(allowed), c.res.Name, c.res.Model)
+			sharedWarning(len(allowed), func(m string) { logf("whatsapp: %s", m) })
+		}
+		logf("whatsapp: Meta's webhook callback is %s%s, verified with TALARIA_WHATSAPP_VERIFY_TOKEN", orNotSet(webSet.PublicURL), whatsAppPath)
+
+		s := &service{name: "whatsapp", allowed: allowed, markdown: true}
+		s.envs = gatewayEnvironments(c.cfg, c.cfg.WhatsApp.Environments, c.defEnv, pool, c.rt.UseEnvironment)
+		g := &whatsapp.Gateway{
+			API: api, Allowed: allowed, Logf: logf,
+			VerifyToken: c.cfg.WhatsAppVerifyToken(c.getenv), AppSecret: c.cfg.WhatsAppAppSecret(c.getenv),
+			MessagesPerMinute: c.cfg.Limits.Messages(), Environment: envDesc, Environments: s.envs, Backends: backends,
+			Agents:     savedPersonas,
+			Prefs:      &chat.FilePrefs{Path: filepath.Join(c.home, "whatsapp_chats.json")},
+			OutboxPath: filepath.Join(c.home, "outbox_whatsapp.json"),
+		}
+		if !c.yolo {
+			g.HeldPath, g.Destructive = filepath.Join(c.home, "held_whatsapp.json"), c.rt.AsksOnlyToDestroy()
+		}
+		if gd := c.rt.Guard(); gd != nil {
+			g.Permissions = guard.ChatPermissions{G: gd, Gateway: s.name}
+		}
+		if len(allowed) > 0 {
+			c.rt.SetFileSender(s.name, func(ctx context.Context, chatID int64, name string, data []byte) error {
+				return g.SendFile(ctx, chatID, name, data)
+			})
+		}
+		g.NewAgent = newAgent(s, whatsappNote, g.Selection)
+		s.run, s.send, s.selection = g.Run, g.Send, g.Selection
+		g.Commands, g.OnUserMessage, g.StopBackground = attach(s, logf)
+		waHandler = g.Handler()
+		services = append(services, s)
+	}
+
 	if webOn {
 		allowed := map[int64]bool{web.UserID: true}
 		webHub = &web.Hub{Path: filepath.Join(c.home, "web_log.json"), Served: c.health.ServedBy}
@@ -499,6 +658,9 @@ func runGateway(c *cli) error {
 			Rec:          &routine.Recorder{},
 			Agents:       agents,
 			Routines:     routines,
+		}
+		if waHandler != nil {
+			srv.Public = map[string]http.Handler{whatsAppPath: waHandler}
 		}
 		// The memory review runs on the web server's own clock and from Settings, on the cheap model routine work uses.
 		srv.Sources.ConsolidateMemory = newMemoryReviewer(c.rt, backends, c.cfg.RoutineProfileName, logf).Run
@@ -755,4 +917,26 @@ func permissionsLabel(rt *app.Runtime) string {
 		return config.PermissionsDeletesAndPosts
 	}
 	return config.PermissionsStrict
+}
+
+// whatsAppPath is where the web app serves the webhook Meta calls with WhatsApp messages.
+const whatsAppPath = "/whatsapp/webhook"
+
+// whatsAppMissing lists what WhatsApp needs besides its access token: the phone number ID, the app secret that proves
+// a call came from Meta, the verify token Meta checks the address with, and the web app that serves the webhook.
+func whatsAppMissing(cfg *config.Config, getenv func(string) string, webOn bool) []string {
+	var missing []string
+	if cfg.WhatsAppPhoneID(getenv) == "" {
+		missing = append(missing, "TALARIA_WHATSAPP_PHONE_ID (the phone number ID from Meta's API setup page)")
+	}
+	if cfg.WhatsAppAppSecret(getenv) == "" {
+		missing = append(missing, "TALARIA_WHATSAPP_APP_SECRET (the app secret, which proves a call came from Meta)")
+	}
+	if cfg.WhatsAppVerifyToken(getenv) == "" {
+		missing = append(missing, "TALARIA_WHATSAPP_VERIFY_TOKEN (any string you choose, entered in Meta's webhook setup too)")
+	}
+	if !webOn {
+		missing = append(missing, "the web app (TALARIA_WEB_PASSWORD), because Meta delivers messages by calling it on a public https address")
+	}
+	return missing
 }

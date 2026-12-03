@@ -55,7 +55,8 @@ setups and switch between them, create a config file:
     "local":  {"type": "openai", "base_url": "http://localhost:11434/v1", "model": "llama3.1"}
   },
   "telegram": {"token_env": "TALARIA_TELEGRAM_TOKEN", "allowed_users": [123456789]},
-  "discord": {"token_env": "TALARIA_DISCORD_TOKEN", "allowed_users": ["123456789012345678"]}
+  "discord": {"token_env": "TALARIA_DISCORD_TOKEN", "allowed_users": ["123456789012345678"]},
+  "slack": {"token_env": "TALARIA_SLACK_TOKEN", "app_token_env": "TALARIA_SLACK_APP_TOKEN", "allowed_users": ["U01ABCDEF2G"]}
 }
 ```
 
@@ -91,6 +92,8 @@ setups and switch between them, create a config file:
 - **Telegram and Discord:** `allowed_users`, `token_env` and `stream` can live in the `telegram` and `discord` sections;
   `TALARIA_TELEGRAM_TOKEN` / `TALARIA_TELEGRAM_ALLOWED_USERS` and `TALARIA_DISCORD_TOKEN` / `TALARIA_DISCORD_ALLOWED_USERS`
   override the first two. Discord user IDs may be written as strings (as Discord shows them, and safest) or numbers.
+- **Slack and WhatsApp** have their own sections (`slack`, `whatsapp`) and variables, described under their headings below: Slack
+  member IDs are written as strings (`U01ABCDEF2G`), WhatsApp numbers as strings or numbers with the country code.
 - The file is JSON and strict: an unknown field is an error, so a typo cannot silently do nothing.
   Its location is `~/.talaria/config.json`, or `$TALARIA_CONFIG`.
 - The gateways start every chat on the default profile (or the one from `-profile` / `TALARIA_PROFILE` when you
@@ -401,6 +404,83 @@ It behaves like the Telegram gateway, with these differences:
   (the two services share the environments themselves) and their choices saved in `~/.talaria/discord_chats.json`.
 - `TALARIA_DISCORD_API_BASE` points at a test double.
 
+## Slack
+
+Talk to Talaria in Slack direct messages. It connects out over [Socket Mode](https://api.slack.com/apis/socket-mode) (the
+WebSocket client Discord uses, nothing else added), so like Telegram and Discord it needs no public URL.
+
+1. At [api.slack.com/apps](https://api.slack.com/apps) create an app **from a manifest** and paste this (it asks for only
+   what the gateway uses, and no channel access):
+   ```yaml
+   display_information: {name: Talaria}
+   features:
+     bot_user: {display_name: Talaria, always_online: true}
+     app_home: {messages_tab_enabled: true, messages_tab_read_only_enabled: false}
+   oauth_config:
+     scopes:
+       bot: [chat:write, im:history, im:read, im:write, files:write]
+   settings:
+     event_subscriptions: {bot_events: [message.im]}
+     interactivity: {is_enabled: true}
+     socket_mode_enabled: true
+   ```
+2. Install it to your workspace and copy the **Bot User OAuth Token** (`xoxb-…`). Under *Basic Information → App-Level
+   Tokens* make one with the `connections:write` scope (`xapp-…`).
+3. Start the gateway with both tokens, then DM the bot `!whoami` to get your member ID:
+   ```bash
+   export TALARIA_SLACK_TOKEN=xoxb-...
+   export TALARIA_SLACK_APP_TOKEN=xapp-...
+   ./tal gateway
+   ```
+   With no allowlist it is in setup mode: it never runs the agent and only replies with your ID (also found in a profile's
+   ⋯ menu as *Copy member ID*).
+4. Restart with it allowed: `export TALARIA_SLACK_ALLOWED_USERS=U01ABCDEF2G` (comma-separated for several people).
+
+It behaves like the Discord gateway: commands start with `!` (`!new`, `!stop`, `!model`, `!env`, `!help`, `!whoami`);
+approvals are Block Kit buttons that only the allowed person can press, and the prompt loses its buttons once answered;
+only direct messages are served (channels, other bots and edited or deleted messages are ignored); replies are converted
+from Markdown to Slack's own markup and split at 3,500 characters, and streaming edits one message in place about every two
+seconds (`"slack": {"stream": false}` turns it off). Slack sends an event again when it is slow to be acknowledged, so
+repeats are dropped. `/model` and `/env` work as elsewhere, with `slack.environments` as the list of environments Slack
+chats may use and their choices saved in `~/.talaria/slack_chats.json`. Member IDs are kept as numbers internally (base 36),
+so no lookup table is saved. `TALARIA_SLACK_API_BASE` points at a test double.
+
+## WhatsApp
+
+Talk to Talaria on WhatsApp through Meta's **WhatsApp Business Cloud API**. Unlike the other services this one is *called*:
+Meta posts each message to Talaria's web app, so you need the web app on a public https address
+(`TALARIA_WEB_PASSWORD` and `TALARIA_WEB_PUBLIC_URL`, see the web app section). The webhook is `<public address>/whatsapp/webhook`.
+
+1. At [developers.facebook.com](https://developers.facebook.com) create an app of type *Business* and add the **WhatsApp**
+   product. Its *API Setup* page gives a test phone number, its **Phone number ID**, and a temporary access token (for
+   anything lasting, create a *system user* token with the `whatsapp_business_messaging` permission). The **App secret**
+   is under *App settings → Basic*.
+2. Choose any string as the **verify token**. Start the gateway:
+   ```bash
+   export TALARIA_WHATSAPP_TOKEN=...        # the access token
+   export TALARIA_WHATSAPP_PHONE_ID=...     # the phone number ID, not the number
+   export TALARIA_WHATSAPP_APP_SECRET=...   # signs every call Meta makes
+   export TALARIA_WHATSAPP_VERIFY_TOKEN=... # the string you chose
+   ./tal gateway
+   ```
+3. In *WhatsApp → Configuration* set the callback URL to `https://<your address>/whatsapp/webhook` and the verify token to the
+   same string, then subscribe to the **messages** field. Message the business number `/whoami` to learn your number.
+4. Allow it: `export TALARIA_WHATSAPP_ALLOWED_USERS=2348012345678` (country code, digits; a leading `+` and spaces are fine).
+
+How it differs from the others:
+
+- **Every call is checked.** A call is believed only if its `X-Hub-Signature-256` matches the app secret; without the secret
+  the webhook refuses everything. The webhook address needs no web sign-in, and nothing else is served there.
+- **Replies arrive whole.** WhatsApp cannot edit a message, so there is no streaming. Commands start with `/`.
+- **Approvals are reply buttons** (Allow / Always / Deny; WhatsApp allows three). A prompt too long for a button message goes
+  first as text, and the buttons carry a short question. The answer comes as a new message, since the prompt cannot be rewritten.
+  Choices of up to three are buttons, up to ten a list, more are plain text.
+- **Text only, and a 24-hour window.** Talaria reads text and button taps; anything else is answered "I can only read text
+  messages here for now". WhatsApp lets a business message only someone who wrote to it in the last 24 hours (without a
+  pre-approved template), so a scheduled reminder to a chat that has been quiet longer is refused by Meta, and the log says why.
+- Files are sent as documents (up to 25 MB). Markdown is converted to WhatsApp's markup. `whatsapp.environments` lists
+  the environments chats may use; choices are saved in `~/.talaria/whatsapp_chats.json`. `TALARIA_WHATSAPP_API_BASE` points at a test double.
+
 ## Permissions, the activity log and secrets
 
 Three things sit between the model and the tools. They are on by default and need no setup.
@@ -444,7 +524,7 @@ out asks too.
   only deletes and posts normally ask. Turn it off only with `"policy": {"untrusted_content": "off"}`.
 - **One yes covers one call.** In this mode Always is not offered, and an approval does not cover the rest of the conversation.
 
-**A question waits for you.** When Talaria needs your yes (Telegram, Discord and the web app), the question is **saved** and the
+**A question waits for you.** When Talaria needs your yes (Telegram, Discord, Slack, WhatsApp and the web app), the question is **saved** and the
 agent **carries on** with whatever else it can do, then tells you what is waiting. Answer whenever you like, minutes or days
 later, even if Talaria has restarted in between: the saved step is carried out (or dropped, if you deny it) and the work picks
 up where it stopped, with the original request. Questions are kept in `~/.talaria/held_*.json` and lapse after a week. If the
@@ -569,7 +649,7 @@ in, screenshots of that page are refused (a "show password" button would otherwi
 is not plain ASCII, or that cannot be looked up, is not opened, because Chrome reads look-alike and full-width characters as
 ordinary ones (`http://１２７.０.０.１` is this machine).
 
-**Only one person.** Talaria is built for one person. Telegram and Discord both serve private chats only, and an allowed
+**Only one person.** Talaria is built for one person. Telegram, Discord, Slack and WhatsApp all serve private chats only, and an allowed
 user's conversations and history are kept apart (`session_search` in one chat never returns another's). *Everything else is
 shared*: the agent's notes and skills, the vault and connected accounts, files, the workspace, and the spending. If you
 allow a second person in, Talaria warns at startup and `tal doctor` flags it. There are no accounts, roles or per-user

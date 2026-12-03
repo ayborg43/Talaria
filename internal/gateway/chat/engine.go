@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -276,8 +277,8 @@ func (e *Engine) Incoming(chatID, userID int64, text string) {
 		// Anyone on the internet can write to a bot. Answering each takes a request to the chat
 		// service, and answering a flood of them gets the bot rate limited, or banned.
 		if (cmd == "/start" || cmd == "/whoami") && e.lim.allowStrangerReply(userID) {
-			e.send(chatID, fmt.Sprintf("Not authorized. Your %s user ID is %d. "+
-				"The owner can add it to %s.", e.T.Service(), userID, allowlistVar(e.T.Service())))
+			e.send(chatID, fmt.Sprintf("Not authorized. Your %s user ID is %s. "+
+				"The owner can add it to %s.", e.T.Service(), e.userLabel(userID), allowlistVar(e.T.Service())))
 		}
 		return
 	}
@@ -320,7 +321,7 @@ func (e *Engine) Incoming(chatID, userID int64, text string) {
 	case "/env":
 		e.handleEnv(c, args)
 	case "/whoami":
-		e.send(c.id, fmt.Sprintf("Your %s user ID is %d.", e.T.Service(), userID))
+		e.send(c.id, fmt.Sprintf("Your %s user ID is %s.", e.T.Service(), e.userLabel(userID)))
 	case "/new":
 		c.stop()
 		c.mu.Lock()
@@ -381,6 +382,14 @@ func (e *Engine) handlePermissions(c *chat, args []string) {
 }
 
 // cmd writes a command the way users type it on this service.
+// userLabel shows a person's ID the way their service writes it.
+func (e *Engine) userLabel(id int64) string {
+	if f, ok := e.T.(IDFormatter); ok {
+		return f.FormatID(id)
+	}
+	return strconv.FormatInt(id, 10)
+}
+
 func (e *Engine) cmd(name string) string { return e.T.CommandPrefix() + name }
 
 // command returns the lowercase slash command of text ("" if none), without any @botname suffix.

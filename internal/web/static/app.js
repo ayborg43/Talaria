@@ -1383,7 +1383,7 @@ async function testCalendar(name) {
 }
 
 function chatName(service) {
-  return service === 'telegram' ? 'Telegram' : service === 'discord' ? 'Discord' : 'X';
+  return { telegram: 'Telegram', discord: 'Discord', slack: 'Slack', whatsapp: 'WhatsApp' }[service] || 'X';
 }
 
 async function testX() {
@@ -1412,7 +1412,7 @@ function chatsCard() {
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Service', for: 'chat-service' }), h('input', { id: 'chat-service', autocomplete: 'off', type: 'text', placeholder: 'telegram, discord or x' })),
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Bot token', for: 'chat-token' }), h('input', { id: 'chat-token', autocomplete: 'off', type: 'password', placeholder: 'leave blank to disconnect' })),
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Or a variable holding it', for: 'chat-tokenenv' }), h('input', { id: 'chat-tokenenv', autocomplete: 'off', type: 'text', placeholder: 'leave blank' })),
-    h('div', { class: 'field-note', text: 'Takes effect after a restart.' }),
+    h('div', { class: 'field-note', text: 'Takes effect after a restart. Slack and WhatsApp need several secrets, so they are set with variables where Talaria runs (see the README).' }),
     h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: saveChatToken })));
   return card;
 }

@@ -240,7 +240,10 @@ type Server struct {
 	// Phone is the link to the user's phone, which the agent's phone tools use. Nil leaves the door shut.
 	Phone *phonelink.Hub
 	// Hooks is the inbound webhooks, and Sources.Webhook starts the task one of them describes. Nil leaves them out.
-	Hooks     *webhook.Store
+	Hooks *webhook.Store
+	// Public are handlers served at exact paths with no sign-in, for a service that calls this address itself (WhatsApp's
+	// webhook). Each must check who is calling: the web password does not protect them.
+	Public    map[string]http.Handler
 	hookFails failWindow
 	retention retentionState
 	// restoreBusy admits one backup upload at a time; restoreSeen remembers what the waiting one holds.
@@ -350,6 +353,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/retry", s.authed(s.retry))
 	mux.HandleFunc("GET /api/routing", s.authed(s.routingGet))
 	mux.HandleFunc("POST /api/routing", s.authed(s.routingPost))
+	for path, h := range s.Public { // GET and POST only: a verification and a delivery, and a method-less path would clash with "GET /"
+		mux.Handle("GET "+path, h)
+		mux.Handle("POST "+path, h)
+	}
 	mux.HandleFunc("POST /hooks/{id}", s.hookCall)
 	mux.HandleFunc("POST /hooks/{id}/{secret}", s.hookCall)
 	mux.HandleFunc("GET /api/webhooks", s.authed(s.hooksGet))
@@ -624,7 +631,7 @@ type settingsView struct {
 	FallbackOrder []string           `json:"fallback_order"`
 	Email         settingsEmail      `json:"email"`
 	Calendars     []settingsCalendar `json:"calendars"`
-	Chats         []settingsChat     `json:"chats"`           // telegram and discord: status, never secrets
+	Chats         []settingsChat     `json:"chats"`           // telegram, discord, slack, whatsapp and x: status, never secrets
 	HasDefaultKey bool               `json:"has_default_key"` // TALARIA_API_KEY is set
 	DefaultKeyEnv string             `json:"default_key_env"`
 	DefaultKeySet bool               `json:"default_key_set"`
@@ -671,7 +678,7 @@ type settingsCalendar struct {
 
 // settingsChat is a chat service as Settings shows it: never any token.
 type settingsChat struct {
-	Service   string `json:"service"` // telegram, discord or x
+	Service   string `json:"service"` // telegram, discord, slack, whatsapp or x
 	Connected bool   `json:"connected"`
 	Source    string `json:"source,omitempty"` // settings or environment
 	HasToken  bool   `json:"has_token,omitempty"`
@@ -842,6 +849,8 @@ func (s *Server) chatsView() []settingsChat {
 	}{
 		{"telegram", s.Cfg.TelegramToken, s.Cfg.Telegram.Token},
 		{"discord", s.Cfg.DiscordToken, s.Cfg.Discord.Token},
+		{"slack", s.Cfg.SlackToken, s.Cfg.Slack.Token},
+		{"whatsapp", s.Cfg.WhatsAppToken, s.Cfg.WhatsApp.Token},
 		{"x", s.Cfg.XToken, s.Cfg.X.Token},
 	} {
 		sc := settingsChat{Service: c.service}
@@ -1468,6 +1477,10 @@ func (s *Server) saveCalendar(w http.ResponseWriter, in *calendarUpdate) {
 }
 
 func (s *Server) saveChatToken(w http.ResponseWriter, in *chatTokenUpdate) {
+	if in.Service == "slack" || in.Service == "whatsapp" {
+		fail(w, http.StatusBadRequest, in.Service+" needs more than one secret: set its variables where Talaria runs (see the README)")
+		return
+	}
 	if in.Service != "telegram" && in.Service != "discord" && in.Service != "x" {
 		fail(w, http.StatusBadRequest, "service is telegram, discord or x")
 		return
