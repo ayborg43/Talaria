@@ -82,7 +82,7 @@ func Write(path string, cfg *Config) error {
 var ProfileStrengths = []string{"code", "cheap", "fast", "long", "writing"}
 
 type Profile struct {
-	Type      string `json:"type,omitempty"`        // "openai" (default), "anthropic", "deepseek" or "muse"
+	Type      string `json:"type,omitempty"`        // "openai" (default), "anthropic", "deepseek", "muse", "azure", "vertex" or "bedrock"
 	BaseURL   string `json:"base_url,omitempty"`    // default depends on type
 	APIKey    string `json:"api_key,omitempty"`     // prefer api_key_env: keep secrets out of files
 	APIKeyEnv string `json:"api_key_env,omitempty"` // name of the environment variable holding the key
@@ -106,6 +106,12 @@ type Profile struct {
 	// is on); ReasoningEffort is "low", "high" or "max". DeepSeek profiles only.
 	Thinking        *bool  `json:"thinking,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// Region, Project and APIVersion are for the cloud types. Bedrock and Vertex take a Region ("us-east-1",
+	// "us-central1", or "global" for Vertex), Vertex a Project, Azure an APIVersion. Each falls back to the
+	// variable that cloud's own tools use (AWS_REGION, GOOGLE_CLOUD_PROJECT, AZURE_OPENAI_API_VERSION, ...).
+	Region     string `json:"region,omitempty"`
+	Project    string `json:"project,omitempty"`
+	APIVersion string `json:"api_version,omitempty"`
 }
 
 // ModelPrice is what a profile's model costs, in US dollars for a million tokens sent (In) and received (Out). They are the
@@ -829,13 +835,27 @@ type Resolved struct {
 	// Thinking and ReasoningEffort are DeepSeek's settings, "" when not set.
 	Thinking        string
 	ReasoningEffort string
+	// The cloud types' account details (see Profile), and the AWS identity Bedrock signs with when it has no API key.
+	Region, Project, APIVersion        string
+	AccessKey, SecretKey, SessionToken string
 }
 
 var calendarName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 var (
-	defaultModel  = map[string]string{provider.TypeOpenAI: "gpt-4o-mini", provider.TypeAnthropic: "claude-sonnet-5-5", provider.TypeDeepSeek: "deepseek-flash", provider.TypeMuse: "muse-spark-1.3"}
-	defaultKeyEnv = map[string]string{provider.TypeOpenAI: "OPENAI_API_KEY", provider.TypeAnthropic: "ANTHROPIC_API_KEY", provider.TypeDeepSeek: "DEEPSEEK_API_KEY", provider.TypeMuse: "MODEL_API_KEY"}
+	defaultModel = map[string]string{provider.TypeOpenAI: "gpt-4o-mini", provider.TypeAnthropic: "claude-sonnet-5-5", provider.TypeDeepSeek: "deepseek-flash", provider.TypeMuse: "muse-spark-1.3",
+		provider.TypeAzure: "gpt-4o-mini", provider.TypeVertex: "google/gemini-2.5-flash", provider.TypeBedrock: "us.anthropic.claude-sonnet-4-5-20250929-v1:0"}
+	// For Vertex the "key" is the Google credentials file; for Bedrock a Bedrock API key (AWS access keys are read separately).
+	defaultKeyEnv = map[string]string{provider.TypeOpenAI: "OPENAI_API_KEY", provider.TypeAnthropic: "ANTHROPIC_API_KEY", provider.TypeDeepSeek: "DEEPSEEK_API_KEY", provider.TypeMuse: "MODEL_API_KEY",
+		provider.TypeAzure: "AZURE_OPENAI_API_KEY", provider.TypeVertex: "GOOGLE_APPLICATION_CREDENTIALS", provider.TypeBedrock: "AWS_BEARER_TOKEN_BEDROCK"}
+	// awsKeyEnvs are the variables an AWS identity is read from. They are secrets, so they are listed with the model keys.
+	awsKeyEnvs = []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"}
+	// cloudHosts are the address endings each cloud type's credentials may be sent to without being named.
+	cloudHosts = map[string][]string{
+		provider.TypeAzure:   {".azure.com", ".azure.us", ".azure.cn"},
+		provider.TypeVertex:  {".googleapis.com"},
+		provider.TypeBedrock: {".amazonaws.com", ".amazonaws.com.cn", ".api.aws"},
+	}
 )
 
 // DefaultKeyEnvs are the variables each provider's key is read from when a profile does not name one.
@@ -844,6 +864,7 @@ func DefaultKeyEnvs() []string {
 	for _, v := range defaultKeyEnv {
 		out = append(out, v)
 	}
+	out = append(out, awsKeyEnvs...)
 	slices.Sort(out)
 	return out
 }
@@ -902,6 +923,10 @@ func (c *Config) Resolve(o Overrides, getenv func(string) string) (Resolved, err
 		}
 	}
 
+	if provider.Cloud(typ) {
+		resolveCloud(&r, p, getenv)
+	}
+
 	if typ == provider.TypeMuse {
 		r.ReasoningEffort = p.ReasoningEffort // the Muse models see pictures, so images are sent unless the profile says not to
 	}
@@ -916,18 +941,76 @@ func (c *Config) Resolve(o Overrides, getenv func(string) string) (Resolved, err
 	case p.APIKeyEnv == "" && getenv(defaultKeyEnv[typ]) != "":
 		// The usual variable is only sent to the provider it is for. A profile pointed anywhere else
 		// (a local server, a proxy, an address from a flag) would otherwise be handed a real key it was never given.
-		if sameHost(r.BaseURL, provider.DefaultBaseURL(typ)) {
+		if keyMayGoTo(typ, r.BaseURL) {
 			r.APIKey, r.KeySource = getenv(defaultKeyEnv[typ]), "$"+defaultKeyEnv[typ]
 		} else {
 			r.Withheld = defaultKeyEnv[typ]
 		}
 	}
+	if typ == provider.TypeBedrock && r.APIKey == "" {
+		// No Bedrock API key: sign with an AWS access key, as the AWS tools do.
+		if id, secret := getenv("AWS_ACCESS_KEY_ID"), getenv("AWS_SECRET_ACCESS_KEY"); id != "" && secret != "" {
+			if keyMayGoTo(typ, r.BaseURL) {
+				r.AccessKey, r.SecretKey, r.SessionToken = id, secret, getenv("AWS_SESSION_TOKEN")
+				r.KeySource = "$AWS_ACCESS_KEY_ID"
+				r.Withheld = ""
+			} else {
+				r.Withheld = "AWS_ACCESS_KEY_ID"
+			}
+		}
+	}
 	return r, nil
+}
+
+// keyMayGoTo says whether the usual variable's key may be sent to a profile's address without the profile naming
+// the variable. A service with one address gets it only there; a cloud type gets it at that cloud's own addresses
+// (which is where its address comes from unless the profile overrides it).
+func keyMayGoTo(typ, baseURL string) bool {
+	if !provider.Cloud(typ) {
+		return sameHost(baseURL, provider.DefaultBaseURL(typ))
+	}
+	if baseURL == "" {
+		return true // no address yet (a region or project is missing): nothing can be sent anywhere, and the check names what is missing
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, suffix := range cloudHosts[typ] {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveCloud fills in what the cloud types take from an account: the region, project and API version (each from the
+// profile, else from the variable the cloud's own tools use), and the address they make.
+func resolveCloud(r *Resolved, p Profile, getenv func(string) string) {
+	switch r.Type {
+	case provider.TypeAzure:
+		r.APIVersion = First(p.APIVersion, getenv("AZURE_OPENAI_API_VERSION"))
+		if r.BaseURL == "" {
+			r.BaseURL = getenv("AZURE_OPENAI_ENDPOINT")
+		}
+	case provider.TypeVertex:
+		r.Region = First(p.Region, getenv("GOOGLE_CLOUD_LOCATION"), getenv("GOOGLE_CLOUD_REGION"))
+		r.Project = First(p.Project, getenv("GOOGLE_CLOUD_PROJECT"), getenv("GCLOUD_PROJECT"))
+	case provider.TypeBedrock:
+		r.Region = First(p.Region, getenv("AWS_REGION"), getenv("AWS_DEFAULT_REGION"))
+	}
+	if r.BaseURL == "" {
+		r.BaseURL = provider.CloudBaseURL(r.Type, r.Region, r.Project)
+	}
 }
 
 // CheckKey reports a missing API key. Self-hosted OpenAI-compatible servers
 // (Ollama, vLLM, ...) need none; the hosted APIs always do.
 func (r Resolved) CheckKey() error {
+	if provider.Cloud(r.Type) {
+		return r.checkCloud()
+	}
 	hosted := r.Type == provider.TypeAnthropic || strings.Contains(r.BaseURL, "api.openai.com") || strings.Contains(r.BaseURL, "api.deepseek.com") || strings.Contains(r.BaseURL, "api.meta.ai")
 	if hosted && r.APIKey == "" {
 		if r.Withheld != "" {
@@ -938,10 +1021,45 @@ func (r Resolved) CheckKey() error {
 	return nil
 }
 
+// checkCloud reports what a cloud profile still lacks, in the words of that cloud.
+func (r Resolved) checkCloud() error {
+	if r.Withheld != "" {
+		return fmt.Errorf("profile %q points at %s, which is not one of %s's own addresses, so $%s was not sent there. Name the variable this address takes in the profile's api_key_env, or set TALARIA_API_KEY", r.Name, r.BaseURL, r.Type, r.Withheld)
+	}
+	switch r.Type {
+	case provider.TypeAzure:
+		switch {
+		case r.BaseURL == "":
+			return fmt.Errorf("profile %q needs base_url: the address of your Azure OpenAI resource, like https://my-resource.openai.azure.com (or set AZURE_OPENAI_ENDPOINT)", r.Name)
+		case r.APIKey == "":
+			return fmt.Errorf("profile %q needs an API key: set $%s (or TALARIA_API_KEY). The model is the name of a deployment", r.Name, r.KeyEnv)
+		}
+	case provider.TypeVertex:
+		switch {
+		case r.Project == "":
+			return fmt.Errorf("profile %q needs a project: set project in the profile, or GOOGLE_CLOUD_PROJECT", r.Name)
+		case r.Region == "":
+			return fmt.Errorf("profile %q needs a region such as us-central1 (or global): set region in the profile, or GOOGLE_CLOUD_LOCATION", r.Name)
+		case r.APIKey == "":
+			return fmt.Errorf("profile %q needs Google credentials: set $%s to the path of a service-account key file (or of the file `gcloud auth application-default login` writes)", r.Name, r.KeyEnv)
+		}
+	case provider.TypeBedrock:
+		switch {
+		case r.Region == "":
+			return fmt.Errorf("profile %q needs a region such as us-east-1: set region in the profile, or AWS_REGION", r.Name)
+		case r.APIKey == "" && (r.AccessKey == "" || r.SecretKey == ""):
+			return fmt.Errorf("profile %q needs a sign-in: set $%s to a Bedrock API key, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY", r.Name, r.KeyEnv)
+		}
+	}
+	return nil
+}
+
 // Spec converts to what provider.New takes.
 func (r Resolved) Spec() provider.Spec {
 	return provider.Spec{Type: r.Type, BaseURL: r.BaseURL, APIKey: r.APIKey, MaxTokens: r.MaxTokens, NoVision: r.NoVision,
-		Thinking: r.Thinking, ReasoningEffort: r.ReasoningEffort}
+		Thinking: r.Thinking, ReasoningEffort: r.ReasoningEffort,
+		APIVersion: r.APIVersion, Project: r.Project, Region: r.Region,
+		AccessKey: r.AccessKey, SecretKey: r.SecretKey, SessionToken: r.SessionToken}
 }
 
 // museEfforts are the reasoning levels Meta Model API takes. It has no "none": the Muse models always reason.

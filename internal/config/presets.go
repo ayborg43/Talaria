@@ -10,6 +10,10 @@ type Preset struct {
 	Model   string `json:"model"`
 	KeyEnv  string `json:"key_env"`
 	Hint    string `json:"hint"`
+	// Region, Project and APIVersion are filled in for the cloud types, which need them.
+	Region     string `json:"region,omitempty"`
+	Project    string `json:"project,omitempty"`
+	APIVersion string `json:"api_version,omitempty"`
 	// NeedsKey is false when the endpoint answers without one (a local model).
 	NeedsKey bool `json:"needs_key"`
 }
@@ -36,6 +40,12 @@ func Presets() []Preset {
 			Hint: "Models on your own machine: no key, no account. Install Ollama and pull a model first."},
 		{Label: "Google Gemini", Type: "openai", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Model: "gemini-2.0-flash", KeyEnv: "GEMINI_API_KEY", NeedsKey: true,
 			Hint: "Google's models through their OpenAI-compatible endpoint. Paste a key from aistudio.google.com."},
+		{Label: "Azure OpenAI", Type: "azure", Model: "gpt-4o-mini", KeyEnv: "AZURE_OPENAI_API_KEY", NeedsKey: true, APIVersion: "2024-10-21",
+			Hint: "Your own Azure OpenAI resource. Base URL is the resource's address (https://my-resource.openai.azure.com), the key is from its Keys and Endpoint page, and the model is the name you gave the deployment."},
+		{Label: "Google Vertex AI", Type: "vertex", Model: "google/gemini-2.5-flash", KeyEnv: "GOOGLE_APPLICATION_CREDENTIALS", NeedsKey: true, Region: "us-central1",
+			Hint: "Gemini and the other models Google hosts, on your own Google Cloud project. Fill in the project and region. The key variable holds the path of a service-account key file (or of the file gcloud auth application-default login writes). Model names carry the publisher, like google/gemini-2.5-flash."},
+		{Label: "Amazon Bedrock", Type: "bedrock", Model: "us.anthropic.claude-sonnet-4-5-20250929-v1:0", KeyEnv: "AWS_BEARER_TOKEN_BEDROCK", NeedsKey: false, Region: "us-east-1",
+			Hint: "Claude, Llama, Mistral, Nova and more on your own AWS account. Fill in the region. Sign in with a Bedrock API key (paste it, or name its variable), or leave the key blank and set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY where Talaria runs. Replies arrive whole, not word by word."},
 		{Label: "Mistral", Type: "openai", BaseURL: "https://api.mistral.ai/v1", Model: "mistral-large-latest", KeyEnv: "MISTRAL_API_KEY", NeedsKey: true,
 			Hint: "Mistral's own API. Paste a key from console.mistral.ai."},
 		{Label: "xAI", Type: "openai", BaseURL: "https://api.x.ai/v1", Model: "grok-4", KeyEnv: "XAI_API_KEY", NeedsKey: true,

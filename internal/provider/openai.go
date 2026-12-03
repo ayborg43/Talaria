@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"talaria/internal/sse"
@@ -28,7 +29,16 @@ type OpenAI struct {
 	// empty leaves them to the service.
 	Thinking        string
 	ReasoningEffort string
+	// Azure makes the client speak to an Azure OpenAI resource: BaseURL is the resource's address, the model
+	// is the name of a deployment, the key goes in an api-key header, and every request names an API version.
+	Azure      bool
+	APIVersion string // Azure only; azureDefaultVersion when empty
+	// Token, if set, supplies a bearer token for each request instead of APIKey (Vertex AI's short-lived tokens).
+	Token func(ctx context.Context) (string, error)
 }
+
+// azureDefaultVersion is the generally available Azure OpenAI API version used when a profile names none.
+const azureDefaultVersion = "2024-10-21"
 
 func NewOpenAI(baseURL, apiKey string) *OpenAI {
 	return &OpenAI{BaseURL: strings.TrimRight(baseURL, "/"), APIKey: apiKey, HTTP: newHTTPClient()}
@@ -174,11 +184,34 @@ func (o *OpenAI) Chat(ctx context.Context, req Request) (Message, error) {
 	}
 
 	headers := map[string]string{}
-	if o.APIKey != "" {
+	endpoint := o.BaseURL + "/chat/completions"
+	switch {
+	case o.Azure:
+		endpoint = o.azureURL(req.Model)
+		if o.APIKey != "" {
+			headers["api-key"] = o.APIKey
+		}
+	case o.Token != nil:
+		tok, err := o.Token(ctx)
+		if err != nil {
+			return Message{}, err
+		}
+		headers["Authorization"] = "Bearer " + tok
+	case o.APIKey != "":
 		headers["Authorization"] = "Bearer " + o.APIKey
 	}
-	return roundTrip(ctx, o.HTTP, o.BaseURL+"/chat/completions", headers, payload, req.OnText,
+	return roundTrip(ctx, o.HTTP, endpoint, headers, payload, req.OnText,
 		parseOpenAI, func(r io.Reader) (Message, error) { return readOpenAIStream(r, req.OnText) })
+}
+
+// azureURL is the chat endpoint of a deployment. The resource address may be given with or without a trailing /openai.
+func (o *OpenAI) azureURL(deployment string) string {
+	base := strings.TrimSuffix(o.BaseURL, "/openai")
+	v := o.APIVersion
+	if v == "" {
+		v = azureDefaultVersion
+	}
+	return base + "/openai/deployments/" + url.PathEscape(deployment) + "/chat/completions?api-version=" + url.QueryEscape(v)
 }
 
 // toWire converts the conversation. A tool message can only hold text in this

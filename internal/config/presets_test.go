@@ -22,9 +22,7 @@ func TestPresetsAreValidStartingPoints(t *testing.T) {
 			t.Errorf("the %q preset twice", p.Label)
 		}
 		seen[p.Label] = true
-		switch p.Type {
-		case provider.TypeOpenAI, provider.TypeAnthropic, provider.TypeDeepSeek, provider.TypeMuse:
-		default:
+		if !provider.Known(p.Type) {
 			t.Errorf("%s: unknown type %q", p.Label, p.Type)
 		}
 		blank := p.BaseURL == "" && p.Model == "" && p.KeyEnv == ""

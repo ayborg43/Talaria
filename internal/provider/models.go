@@ -20,6 +20,9 @@ const maxModels = 500
 // service answers, Meta Model API and DeepSeek among them, and Anthropic at /v1/models. The ids come back
 // sorted. It is what to look at when a model's name is refused: the name is wrong, or the key has no access to it.
 func ListModels(ctx context.Context, s Spec) ([]string, error) {
+	if Cloud(s.Type) {
+		return nil, fmt.Errorf("%s does not offer a list of models this way: type the model, deployment or inference-profile id from your %s console", s.Type, map[string]string{TypeAzure: "Azure", TypeVertex: "Vertex AI", TypeBedrock: "Bedrock"}[s.Type])
+	}
 	base := strings.TrimRight(s.BaseURL, "/")
 	if base == "" {
 		base = DefaultBaseURL(s.Type)

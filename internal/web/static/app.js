@@ -1085,7 +1085,7 @@ function profileNameCard(p) {
   if (p.active) head.append(h('span', { class: 'pill ok', text: 'IN USE' }));
   else if (p.default) head.append(h('span', { class: 'pill brass', text: 'DEFAULT' }));
   card.append(head);
-  card.append(h('div', { class: 'field-note', text: [p.type, p.base_url, p.model && 'model ' + p.model].filter(Boolean).join(' · ') || 'No address or model set.' }));
+  card.append(h('div', { class: 'field-note', text: [p.type, p.base_url, p.region, p.project, p.model && 'model ' + p.model].filter(Boolean).join(' · ') || 'No address or model set.' }));
   if (p.notes) card.append(h('div', { class: 'field-note', text: p.notes }));
   if (p.failing) card.append(h('div', { class: 'note', role: 'status', text: (p.failing_hard ? 'Not working: ' : 'Resting for a moment: ') + p.failing + (p.failing_hard ? '. Work moves on to the next model until you fix it.' : '. Work moves on to the next model meanwhile.') }));
   if (p.status) card.append(h('div', { class: 'field-note', text: p.available ? p.status : 'Unavailable: ' + p.status }));
@@ -1165,6 +1165,17 @@ function strengthsRow(best, strengths) {
   return h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Good at (Code and Cheap steer auto-routing; the agent reads all of them)' }), row);
 }
 
+// The account details the cloud types (azure, vertex, bedrock) need. Empty fields are left out of what is saved.
+function cloudFields(p) {
+  const f = (id, label, key, ph) => h('div', { class: 'field' }, h('label', { class: 'field-label', text: label, for: id }),
+    h('input', { id, name: id, autocomplete: 'off', type: 'text', value: p[key] || '', placeholder: ph }));
+  return [
+    f('prof-region', 'Region (Bedrock, Vertex)', 'region', 'us-east-1, or us-central1 / global'),
+    f('prof-project', 'Project (Vertex)', 'project', 'my-gcp-project'),
+    f('prof-apiversion', 'API version (Azure)', 'api_version', '2024-10-21'),
+  ];
+}
+
 function editProfile(name) {
   settingsEditing = name;
   const p = S.settings.profiles.find(x => x.name === name) || { name };
@@ -1173,6 +1184,7 @@ function editProfile(name) {
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Profile name', for: 'prof-name' }), h('input', { id: 'prof-name', name: 'prof-name', autocomplete: 'off', type: 'text', value: p.name })),
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Type', for: 'prof-type' }), h('input', { id: 'prof-type', name: 'prof-type', autocomplete: 'off', type: 'text', value: p.type || 'openai' })),
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Base URL', for: 'prof-baseurl' }), h('input', { id: 'prof-baseurl', name: 'prof-baseurl', autocomplete: 'off', type: 'text', value: p.base_url || '' })),
+    ...cloudFields(p),
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Model', for: 'prof-model' }), h('input', { id: 'prof-model', name: 'prof-model', autocomplete: 'off', type: 'text', value: p.model || '' })),
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'API key env var', for: 'prof-apikeyenv' }), h('input', { id: 'prof-apikeyenv', name: 'prof-apikeyenv', autocomplete: 'off', type: 'text', value: p.api_key_env || '' })),
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'API key', for: 'prof-apikey' }), h('input', { id: 'prof-apikey', name: 'prof-apikey', autocomplete: 'off', type: 'password', placeholder: 'leave blank to keep current' })),
@@ -1194,7 +1206,7 @@ function presetBar() {
       type: 'button', text: pr.label, onclick: (e) => {
         $$('#settings-pane .presets button').forEach((b) => b.classList.toggle('on', b === e.currentTarget));
         const fill = (id, v) => { if (v) $('#' + id).value = v; };
-        fill('prof-type', pr.type); fill('prof-baseurl', pr.base_url); fill('prof-model', pr.model); fill('prof-apikeyenv', pr.key_env);
+        fill('prof-type', pr.type); fill('prof-baseurl', pr.base_url); fill('prof-region', pr.region); fill('prof-project', pr.project); fill('prof-apiversion', pr.api_version); fill('prof-model', pr.model); fill('prof-apikeyenv', pr.key_env);
         const name = $('#prof-name');
         if (!name.value.trim()) name.value = pr.label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
         hint.textContent = pr.hint;
@@ -1212,12 +1224,13 @@ function newProfileForm() {
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Profile name', for: 'prof-name' }), h('input', { id: 'prof-name', name: 'prof-name', autocomplete: 'off', type: 'text', placeholder: 'e.g. openrouter' })),
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Type', for: 'prof-type' }), h('input', { id: 'prof-type', name: 'prof-type', autocomplete: 'off', type: 'text', value: 'openai' })),
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Base URL', for: 'prof-baseurl' }), h('input', { id: 'prof-baseurl', name: 'prof-baseurl', autocomplete: 'off', type: 'text', placeholder: 'https://api.openai.com/v1' })),
+    ...cloudFields({}),
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Model', for: 'prof-model' }), h('input', { id: 'prof-model', name: 'prof-model', autocomplete: 'off', type: 'text', placeholder: 'gpt-4o-mini' })),
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'API key env var', for: 'prof-apikeyenv' }), h('input', { id: 'prof-apikeyenv', name: 'prof-apikeyenv', autocomplete: 'off', type: 'text', placeholder: 'OPENROUTER_API_KEY' })),
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'API key', for: 'prof-apikey' }), h('input', { id: 'prof-apikey', name: 'prof-apikey', autocomplete: 'off', type: 'password', placeholder: 'sk-…' })),
     strengthsRow([], S.settings.strengths),
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'What it is for (the agent reads this when it picks a model for a task)', for: 'prof-notes' }), h('input', { id: 'prof-notes', name: 'prof-notes', autocomplete: 'off', type: 'text', maxlength: '200', placeholder: 'e.g. my free one: fine for summaries and lookups' })),
-    h('div', { class: 'field-note', text: 'Pick provider type openai, anthropic, deepseek or muse. Keys are stored in config.json.' }),
+    h('div', { class: 'field-note', text: 'Provider types: openai, anthropic, deepseek, muse, azure, vertex or bedrock. Keys are stored in config.json.' }),
     h('div', { class: 'btn-row' },
       h('button', { class: 'btn primary big', type: 'button', text: 'Add', onclick: saveProfile }),
       h('button', { class: 'btn big', type: 'button', text: 'Cancel', onclick: () => { settingsEditing = null; renderSettings(); } })));
@@ -1231,6 +1244,9 @@ async function saveProfile() {
     name,
     type: $('#prof-type').value.trim() || undefined,
     base_url: $('#prof-baseurl').value.trim() || undefined,
+    region: $('#prof-region').value.trim() || undefined,
+    project: $('#prof-project').value.trim() || undefined,
+    api_version: $('#prof-apiversion').value.trim() || undefined,
     model: $('#prof-model').value.trim() || undefined,
     api_key_env: $('#prof-apikeyenv').value.trim() || undefined,
     api_key: $('#prof-apikey').value.trim() || undefined,

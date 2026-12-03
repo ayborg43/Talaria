@@ -636,6 +636,9 @@ func showConfig(path string, overrides config.Overrides) error {
 	if r.MaxTokens > 0 {
 		fmt.Printf("  max tokens: %d\n", r.MaxTokens)
 	}
+	if provider.Cloud(r.Type) {
+		fmt.Printf("  region: %s, project: %s, api version: %s\n", config.First(r.Region, "-"), config.First(r.Project, "-"), config.First(r.APIVersion, "-"))
+	}
 	if r.Type == provider.TypeMuse {
 		fmt.Printf("  reasoning effort: %s, images: %s\n", config.First(r.ReasoningEffort, "service default"), map[bool]string{true: "not sent", false: "sent"}[r.NoVision])
 	}

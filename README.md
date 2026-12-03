@@ -23,7 +23,7 @@ a script or a deploy can gate on it; `--json` prints the report and `--quick` le
 
 ## Models and profiles
 
-Four provider types (and presets for many services, which are OpenAI-compatible and use `openai` with their own address):
+Seven provider types (and presets for many services, which are OpenAI-compatible and use `openai` with their own address, Google Gemini among them):
 
 | `type` | Talks to | Default base URL |
 |---|---|---|
@@ -31,6 +31,9 @@ Four provider types (and presets for many services, which are OpenAI-compatible 
 | `anthropic` | the native Anthropic Messages API | `https://api.anthropic.com` |
 | `deepseek` | [DeepSeek](https://api-docs.deepseek.com): OpenAI-compatible, plus its thinking mode | `https://api.deepseek.com` |
 | `muse` | [Meta Model API](https://dev.meta.ai/docs/overview): the Muse models, OpenAI-compatible, plus a reasoning effort | `https://api.meta.ai/v1` |
+| `azure` | your own Azure OpenAI resource (deployments, `api-key`, an API version) | your resource's address |
+| `vertex` | Google Vertex AI: Gemini and the other models Google hosts, on your project | made from `project` and `region` |
+| `bedrock` | Amazon Bedrock through the Converse API: Claude, Llama, Mistral, Nova and more, on your AWS account | made from `region` |
 
 With no config file, Talaria uses `openai` and reads `OPENAI_API_KEY`, as before. To keep several
 setups and switch between them, create a config file:
@@ -242,6 +245,35 @@ Paste a key in the form, or leave it empty and set the variable where Talaria ru
 (Itera's catalogue is large, and its names are `vendor/model`; use the exact id from the list, with no extra prefix). `nvapi-` keys are scrubbed from
 tool output, history and the log, like the other key shapes. Neither service has a vision or thinking setting here: pictures are sent unless you set `"vision": false`.
 Put the cheap or free one first in `fallback_profiles` only if you want it to catch failures; order the list the way you would want work to move.
+
+### Azure OpenAI, Vertex AI and Amazon Bedrock
+
+These three are *cloud* types: they belong to your account on that cloud, so there is no one address, and each needs a little more than a key.
+All three are presets in **Settings → AI models → Add an AI profile**, and each reads the variables its cloud's own tools use, so a server that is already set up for the
+cloud needs nothing more. The standard variables are only ever sent to that cloud's own addresses (`*.azure.com`, `*.googleapis.com`, `*.amazonaws.com`): a profile
+pointed at a proxy gets the key only if the profile names the variable in `api_key_env`, as for the other providers. `tal config show` prints the region, project and API version a profile resolves to.
+
+```json
+"azure":   {"type": "azure",   "base_url": "https://my-resource.openai.azure.com", "model": "my-gpt-4o-deployment", "api_version": "2024-10-21"},
+"vertex":  {"type": "vertex",  "project": "my-gcp-project", "region": "us-central1", "model": "google/gemini-2.5-flash"},
+"bedrock": {"type": "bedrock", "region": "us-east-1", "model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0", "max_tokens": 8192}
+```
+
+| | Key | Also needed (profile field, else this variable) | Model is |
+|---|---|---|---|
+| `azure` | `AZURE_OPENAI_API_KEY` | `base_url` or `AZURE_OPENAI_ENDPOINT`; `api_version` or `AZURE_OPENAI_API_VERSION` (default `2024-10-21`) | the name of a **deployment**, not a model |
+| `vertex` | `GOOGLE_APPLICATION_CREDENTIALS`: the path of a service-account key file, or of the file `gcloud auth application-default login` writes, or that file's JSON itself | `project` or `GOOGLE_CLOUD_PROJECT`; `region` (or `global`) or `GOOGLE_CLOUD_LOCATION` | an id with its publisher, like `google/gemini-2.5-flash` |
+| `bedrock` | `AWS_BEARER_TOKEN_BEDROCK` (a Bedrock API key), **or** `AWS_ACCESS_KEY_ID` with `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN` for temporary ones) | `region` or `AWS_REGION` | a model id or an inference-profile id (the `us.`, `eu.` ones), as the Bedrock console shows it |
+
+- **Vertex signs in by itself.** A service-account key is traded for an access token, which lasts about an hour and is kept until five minutes before it ends, so a long chat signs in once. The key file
+  names its own token address; one that is not a Google address is refused, so a key file from somewhere else cannot make Talaria post to a stranger. The credentials can be pasted as JSON into the variable, which is
+  how to give them to a container whose files are read-only.
+- **Bedrock signs each request itself** (AWS Signature Version 4, written out in the program: no AWS SDK is linked in) when you give it an access key; with a Bedrock API key there is nothing to sign.
+  It uses the Converse API, so every model Bedrock hosts takes the same request. **Replies arrive whole, not word by word**: Converse streams in AWS's binary event format, which is not worth a decoder here.
+  The text still reaches Telegram, Discord and the web page; it just appears in one piece.
+- **No Models button.** None of the three offers a list a key can read this way: type the deployment or model id from your Azure, Google Cloud or AWS console. Azure needs the deployment's name; Bedrock needs
+  model access switched on for your account in the console, and a refusal says so in AWS's words.
+- On a server, set these variables in the compose file's environment (they are passed through, and `.env.example` lists them) with `TALARIA_PROVIDER=bedrock` (or `azure`, `vertex`) and no config file at all.
 
 Provider details worth knowing:
 

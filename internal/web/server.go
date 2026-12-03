@@ -723,21 +723,24 @@ type vaultCredentialUpdate struct {
 }
 
 type settingsProfile struct {
-	Name      string   `json:"name"`
-	Type      string   `json:"type,omitempty"`
-	BaseURL   string   `json:"base_url,omitempty"`
-	Model     string   `json:"model,omitempty"`
-	APIKeyEnv string   `json:"api_key_env,omitempty"`
-	HasKey    bool     `json:"has_key"` // a key is configured for this profile
-	KeySource string   `json:"key_source,omitempty"`
-	Active    bool     `json:"active,omitempty"`    // this chat is using it
-	Default   bool     `json:"default,omitempty"`   // chats use it until they pick another
-	Available bool     `json:"available,omitempty"` // it can be used right now
-	Status    string   `json:"status,omitempty"`    // what it is, or why it cannot be used
-	Best      []string `json:"best,omitempty"`      // what it is good at, for the router
-	Traits    []string `json:"traits,omitempty"`    // what it can do: vision, reasoning
-	Notes     string   `json:"notes,omitempty"`     // what the owner says it is for; the agent reads it
-	Fallbacks []string `json:"fallbacks,omitempty"` // this profile's own list of what to try when it is not working
+	Name       string   `json:"name"`
+	Type       string   `json:"type,omitempty"`
+	BaseURL    string   `json:"base_url,omitempty"`
+	Region     string   `json:"region,omitempty"`
+	Project    string   `json:"project,omitempty"`
+	APIVersion string   `json:"api_version,omitempty"`
+	Model      string   `json:"model,omitempty"`
+	APIKeyEnv  string   `json:"api_key_env,omitempty"`
+	HasKey     bool     `json:"has_key"` // a key is configured for this profile
+	KeySource  string   `json:"key_source,omitempty"`
+	Active     bool     `json:"active,omitempty"`    // this chat is using it
+	Default    bool     `json:"default,omitempty"`   // chats use it until they pick another
+	Available  bool     `json:"available,omitempty"` // it can be used right now
+	Status     string   `json:"status,omitempty"`    // what it is, or why it cannot be used
+	Best       []string `json:"best,omitempty"`      // what it is good at, for the router
+	Traits     []string `json:"traits,omitempty"`    // what it can do: vision, reasoning
+	Notes      string   `json:"notes,omitempty"`     // what the owner says it is for; the agent reads it
+	Fallbacks  []string `json:"fallbacks,omitempty"` // this profile's own list of what to try when it is not working
 	// Failing says why the model is not being used right now (a failed call moved the work on to the next one); it
 	// clears by itself after a rest, or when the profile is edited. FailingHard marks one that will not clear on its own.
 	Failing string `json:"failing,omitempty"`
@@ -900,7 +903,7 @@ func (s *Server) settingsGet(w http.ResponseWriter, r *http.Request) {
 		view.FallbackOrder = []string{}
 	}
 	for name, p := range s.Cfg.Profiles {
-		sp := settingsProfile{Name: name, Type: p.Type, BaseURL: p.BaseURL, Model: p.Model, APIKeyEnv: p.APIKeyEnv, Best: p.BestFor, Notes: p.Notes, Fallbacks: p.Fallbacks}
+		sp := settingsProfile{Name: name, Type: p.Type, BaseURL: p.BaseURL, Region: p.Region, Project: p.Project, APIVersion: p.APIVersion, Model: p.Model, APIKeyEnv: p.APIKeyEnv, Best: p.BestFor, Notes: p.Notes, Fallbacks: p.Fallbacks}
 		if st := s.Health.Get(name); !st.Working && time.Now().Before(st.Until) {
 			sp.Failing, sp.FailingHard = st.Reason, st.Hard
 		}
@@ -938,6 +941,9 @@ type settingsUpdateRequest struct {
 	Name                string                 `json:"name"`
 	Type                string                 `json:"type,omitempty"`
 	BaseURL             string                 `json:"base_url,omitempty"`
+	Region              string                 `json:"region,omitempty"`      // Bedrock and Vertex
+	Project             string                 `json:"project,omitempty"`     // Vertex
+	APIVersion          string                 `json:"api_version,omitempty"` // Azure
 	Model               string                 `json:"model,omitempty"`
 	APIKey              string                 `json:"api_key,omitempty"`
 	APIKeyEnv           string                 `json:"api_key_env,omitempty"`
@@ -1116,9 +1122,7 @@ func (s *Server) settingsPost(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "give the profile a name")
 		return
 	}
-	switch in.Type {
-	case "", provider.TypeOpenAI, provider.TypeAnthropic, provider.TypeDeepSeek, provider.TypeMuse:
-	default:
+	if !provider.Known(in.Type) {
 		fail(w, http.StatusBadRequest, fmt.Sprintf("unknown profile type %q (use %s)", in.Type, provider.TypesText()))
 		return
 	}
@@ -1160,6 +1164,15 @@ func (s *Server) settingsPost(w http.ResponseWriter, r *http.Request) {
 		if in.BaseURL != "" {
 			p.BaseURL = in.BaseURL
 		}
+		if in.Region != "" {
+			p.Region = in.Region
+		}
+		if in.Project != "" {
+			p.Project = in.Project
+		}
+		if in.APIVersion != "" {
+			p.APIVersion = in.APIVersion
+		}
 		if in.Model != "" {
 			p.Model = in.Model
 		}
@@ -1172,7 +1185,8 @@ func (s *Server) settingsPost(w http.ResponseWriter, r *http.Request) {
 		}
 		profiles[in.Name] = p
 	} else {
-		p := config.Profile{Type: in.Type, BaseURL: in.BaseURL, Model: in.Model, APIKeyEnv: in.APIKeyEnv, BestFor: in.BestFor, Fallbacks: fb}
+		p := config.Profile{Type: in.Type, BaseURL: in.BaseURL, Model: in.Model, APIKeyEnv: in.APIKeyEnv, BestFor: in.BestFor, Fallbacks: fb,
+			Region: in.Region, Project: in.Project, APIVersion: in.APIVersion}
 		if in.Notes != nil {
 			p.Notes = tidyNotes(*in.Notes)
 		}

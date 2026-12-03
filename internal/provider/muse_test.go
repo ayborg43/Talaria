@@ -57,8 +57,17 @@ func TestMuseDefaultsAndTheListOfTypes(t *testing.T) {
 	if !Reasons(TypeMuse) || !Reasons(TypeDeepSeek) || Reasons(TypeOpenAI) {
 		t.Fatal("which types reason")
 	}
-	if _, err := New(Spec{Type: "gemini"}); err == nil || !strings.Contains(err.Error(), `"deepseek" or "muse"`) {
-		t.Fatalf("the list of types names muse: %v", err)
+	_, err := New(Spec{Type: "gemini"})
+	if err == nil {
+		t.Fatal("an unknown type was accepted")
+	}
+	for _, typ := range Types { // the error names every type there is, with muse among them
+		if !strings.Contains(err.Error(), `"`+typ+`"`) {
+			t.Fatalf("the list of types leaves out %s: %v", typ, err)
+		}
+	}
+	if !strings.Contains(err.Error(), `"bedrock"`) || !strings.Contains(err.Error(), `"muse"`) {
+		t.Fatalf("the list of types names muse and bedrock: %v", err)
 	}
 }
 
