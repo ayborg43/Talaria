@@ -131,9 +131,9 @@ class SessionStore(context: Context) : Credentials {
     var askedNotifications: Boolean
         get() = prefs.getBoolean("askedNotify", false)
         set(v) { prefs.edit().putBoolean("askedNotify", v).apply() }
-    /** system, light or dark. */
+    /** white (the default), light (warm paper), dark, or system (the phone's). */
     var theme: String
-        get() = prefs.getString("theme", "system") ?: "system"
+        get() = prefs.getString("theme", "white") ?: "white"
         set(v) { prefs.edit().putString("theme", v).apply() }
     /** Conversations pinned on this phone (the server has no notion of pins), by id. */
     var pinned: Set<String>

@@ -80,8 +80,9 @@ class MainActivity : AppCompatActivity() {
         handleIntent(intent)
         setContent {
             val mode by repo.theme.collectAsState()
-            val white = mode == "white"
             val dark = when (mode) { "dark" -> true; "light", "white" -> false; else -> isSystemInDarkTheme() }
+            // White is the light palette; the warm paper is only used when Light is chosen, as on the web.
+            val white = !dark && mode != "light"
             DisposableEffect(dark) {
                 enableEdgeToEdge(
                     statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },

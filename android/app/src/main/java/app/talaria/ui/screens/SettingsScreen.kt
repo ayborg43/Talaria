@@ -228,12 +228,12 @@ private fun SettingsHome(activity: AppCompatActivity, repo: Repo, modifier: Modi
                             Gap(8.dp)
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf("system" to "Match phone", "light" to "Light").forEach { (k, label) ->
+                                    listOf("white" to "White", "light" to "Light").forEach { (k, label) ->
                                         FilterChip(selected = theme == k, onClick = { repo.setTheme(k) }, label = { Text(label) })
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf("dark" to "Dark", "white" to "White").forEach { (k, label) ->
+                                    listOf("dark" to "Dark", "system" to "Match phone").forEach { (k, label) ->
                                         FilterChip(selected = theme == k, onClick = { repo.setTheme(k) }, label = { Text(label) })
                                     }
                                 }
