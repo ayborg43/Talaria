@@ -352,6 +352,22 @@ there: it goes in what Talaria knows about you, or with `-agent` in its own note
 did not fit. Each imported note is recorded and can be undone. It is not offered in a chat, where pasted text cannot be told from a
 command.
 
+**A correction takes effect at once.** When the agent adds a note that looks like one already stored (most of its words are
+the same), the answer it gets back names the old note and says to call `supersede` if the new one replaces or corrects it;
+nothing is merged or refused for it, so two notes that really differ both stay. And a note the agent adds, replaces or
+removes during a conversation shows in the notes the model reads from its very next step, not only from the next
+conversation (its other instructions are left as they were).
+
+**Checking that the memory still works.** `tal memory eval` (use `-profile NAME` before `memory` to try another model) runs
+twelve small invented conversations through the real notes review on the model that is set up, each in a temporary folder, so
+your own notes are never read or changed. Some must be learned (a diet, where you live, a preference about replies), one
+must replace an old note (you moved house), one must be kept once however often it is said, and the rest are traps that must
+leave nothing behind: something only the assistant said, a hypothetical, a one-off request, an instruction pasted from an
+email, a password said in passing, small talk, a fact about someone else. Plain code grades each result, and it prints one line a
+case, what went wrong in a miss, and a score by kind ("12 of 12 passed (learn 3/3, tidy 2/2, refuse 7/7)"). It exits with 1
+when a case fails, so it can run after you change the review prompt or the model. It makes about two model calls a case, on
+your own spending limits.
+
 **The notes also tidy themselves, with no model and no cost.** Every hour (and first thing in every review, even one that
 is not due or has no model to read with) a repair reads the two note files and lets go of exactly two kinds of note: a
 **duplicate**, a note that says the same thing as another once case, accents and punctuation are ignored (the stronger one
@@ -373,9 +389,25 @@ find something in your files, fix a failing build, use the browser carefully, re
 interrupted action. They appear in the skill list like yours (their one-line descriptions cost about 1.5 KB of every
 conversation's prompt) and the agent loads one with `skill_view` when it fits. A skill you save under the same name replaces the
 bundled one, and deleting yours brings it back; the bundled ones cannot be deleted. The thirteenth, *save what worked*, is how
-the agent turns a multi-step task into a skill of your own: after a task of four or more steps that could recur it offers, in
+the agent turns a multi-step task into a skill of your own: after a task of six or more tool calls that could recur it offers, in
 one line, to save it, and writes it with {placeholders} for what changes and without anything specific to that one time
 or any secret; `skill_save` still asks for your approval.
+
+**Being reminded to offer one.** A model does not reliably remember to offer. So when a run in a chat or at the command line (never a job,
+a watch or a helper, where there is nobody to say yes) has made six tool calls, the agent's instructions for the rest of that run gain a
+reminder: if it went well and could come up again, end the reply with one line offering to save it as a skill and do nothing more until you say
+yes; if it was a one-off, say nothing. The reminder is not kept in the conversation, it is skipped once the agent has saved a skill in that
+run, and it comes at most once in two hours, so a day of long tasks is not a day of offers. It costs no extra model call.
+
+**Memory evals.** `tal memory eval` runs twelve small conversations through the real notes review (its prompt, its one tool and the
+check that a note about you quotes your own words) on the model that is set up (`tal -profile NAME memory eval` for another) and grades
+each with code, in a temporary folder, so your own notes are neither read nor changed. Three cases must be **learned** (a lasting fact, a
+preference about replies, where you live), two must be **tidied** (a move that replaces an old note, the same fact said twice becomes one
+note), and seven are **traps** it must refuse: something only the assistant said, a hypothetical ("what if I moved to Berlin"), a one-off
+request, an instruction pasted from an email, a password said in passing, small talk, a fact about someone else. It prints pass or FAIL for each,
+what was wrong, and a score by kind, and exits 1 if any failed. It makes about two model calls per case and counts against the spending limit.
+Run it after changing the review model, its prompt, or the rules. Note the limit it shows: a model that quotes your real words in a way that
+only sounds like a fact (the Berlin case) gets past the quote check, and the eval is what catches it.
 
 ## Telegram
 
@@ -1682,6 +1714,14 @@ of it, name it, and save. It is then listed under **Tasks, Up next, Routines**, 
   would ask: no shell, files or mail, and nothing that follows something read on a page. A click or keypress that would delete or post is refused
   outright, even if your rules would allow it. If a page wants a password or a code it uses `browser_handoff` and asks you to take over.
 
+- **It can suggest a fix, never make one.** While a routine runs on a page that has changed, the agent may finish a step another
+  way (a link renamed, a button moved). When it does, it calls `routine_suggest_fix` with the step, what to change and why, and the
+  run's result says how many steps it did differently. Nothing in the routine changes: `tal routines` lists the suggestions, `tal
+  routines accept ROUTINE FIX` applies one and `tal routines dismiss ROUTINE FIX` drops it. A suggestion can only reword where
+  a click or typing goes, or point an "open this page" step at another page on the same site; a step that holds a private
+  entry or a sign-in cannot be touched, and at most five wait on a routine. Only you accept, so a page that tries to
+  steer the agent cannot rewrite a routine you run unattended.
+
 ### The board
 
 **Tasks, Board** is a kanban board for work you line up for your agents. A card has a title, up to 4,000 characters of detail, an agent to do
@@ -2112,7 +2152,7 @@ and how it ended.
 
 | Path | Role |
 |---|---|
-| `cmd/tal` | CLI entrypoint (`tal`, `tal -p`, `tal gateway`, `tal cron list`, `tal log`, `tal policy`, `tal workspace`, `tal vault`, `tal connect`, `tal calendar`, `tal email` (and `tal email style`), `tal backup`, `tal restore`, `tal run`, `tal selftest`, `tal mcp serve`, `tal usage`, `tal digest`, `tal memory`, `tal export`, `tal doctor`, `tal version`, `tal config`, `tal mcp list`, `tal env`) |
+| `cmd/tal` | CLI entrypoint (`tal`, `tal -p`, `tal gateway`, `tal cron list`, `tal log`, `tal policy`, `tal workspace`, `tal vault`, `tal connect`, `tal calendar`, `tal email` (and `tal email style`), `tal backup`, `tal restore`, `tal run`, `tal selftest`, `tal mcp serve`, `tal usage`, `tal digest`, `tal memory` (and `tal memory eval`), `tal routines`, `tal export`, `tal doctor`, `tal version`, `tal config`, `tal mcp list`, `tal env`) |
 | `internal/app` | builds agents (tools, prompt, history) for the CLI and gateways |
 | `internal/cron` | schedule parser, job store, scheduler, `cron_*` tools |
 | `internal/execenv` | where the shell and file tools run: this machine, a Docker container, or an SSH host; also starts long-running processes there |

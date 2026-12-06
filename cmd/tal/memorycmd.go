@@ -53,6 +53,13 @@ func openNotes(home string) *memory.Notes {
 }
 
 func (c *cli) runMemoryCmd(args []string) error {
+	if len(args) > 0 && args[0] == "eval" { // needs a model, so it sets one up
+		if err := c.setupModel(false); err != nil {
+			return err
+		}
+		defer c.closeModel()
+		return c.runMemoryEval(args[1:], os.Stdout)
+	}
 	if len(args) > 0 && args[0] == "import" {
 		var in io.Reader = os.Stdin
 		if isTerminal(os.Stdin) {

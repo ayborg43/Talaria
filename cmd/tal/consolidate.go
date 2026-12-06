@@ -110,26 +110,11 @@ func (r *memoryReviewer) Run(ctx context.Context, force bool) (memory.Consolidat
 	}
 
 	before := notes.Snapshot()
-	reg := tool.NewRegistry()
-	// The reviewer's only tool is the notes themselves: it cannot run a command,
-	// read a file, or start anything, so the worst a confused pass can do is
-	// write a bad note — which the person sees and can undo.
 	// A note about the person must quote what they typed in these conversations: the "user" lines of a job or
 	// a watch are prompts and what a service returned, so they are not read as the person's words.
 	said := func() []string { m, _ := sessions.PersonSaidSince(since); return m }
-	memory.RegisterTools(reg, notes, nil, "consolidation", "", said)
-	a := &agent.Agent{
-		Provider: be.Provider,
-		Model:    be.Model,
-		Tools:    reg,
-		System:   memory.ReviewSystem(notes.Prompt()),
-		MaxSteps: 12,
-		Approve:  func(string, string) bool { return false },
-		// The review is still work the person pays for, and the same limits hold it back as any other.
-		BeforeModel: r.rt.GateModel(),
-	}
-	ctx = provider.WithLabel(ctx, provider.Label{Source: "memory", Background: true})
-	if _, err := a.Run(ctx, memory.ReviewPrompt(conversations)); err != nil {
+	label := provider.Label{Source: "memory", Background: true}
+	if err := runReview(ctx, be, notes, said, conversations, r.rt.GateModel(), label); err != nil {
 		return res, err
 	}
 	if err := notes.MarkReviewed(now); err != nil {
@@ -198,4 +183,27 @@ func (r *memoryReviewer) LearnStyle(ctx context.Context) (string, int, error) {
 		return "", 0, err
 	}
 	return learnStyle(ctx, src, r.rt.Notes(), be.Provider, be.Model, r.rt.GateModel())
+}
+
+// runReview is the review itself: a model that has only the notes as a tool reads the conversations and edits them. It
+// is what the schedule, the Settings button and `tal memory eval` all run, so a change to it is tested by all three.
+// said returns what the person typed, which a note about them must quote; gate is the spending limit, and label says
+// whose work the model calls count as.
+func runReview(ctx context.Context, be chat.Backend, notes *memory.Notes, said func() []string, conversations []memory.SessionText, gate func(context.Context) error, label provider.Label) error {
+	reg := tool.NewRegistry()
+	// The reviewer's only tool is the notes themselves: it cannot run a command, read a file, or start anything, so
+	// the worst a confused pass can do is write a bad note, which the person sees and can undo.
+	memory.RegisterTools(reg, notes, nil, "consolidation", "", said)
+	a := &agent.Agent{
+		Provider: be.Provider,
+		Model:    be.Model,
+		Tools:    reg,
+		System:   memory.ReviewSystem(notes.Prompt()),
+		MaxSteps: 12,
+		Approve:  func(string, string) bool { return false },
+		// The review is still work the person pays for, and the same limits hold it back as any other.
+		BeforeModel: gate,
+	}
+	_, err := a.Run(provider.WithLabel(ctx, label), memory.ReviewPrompt(conversations))
+	return err
 }
