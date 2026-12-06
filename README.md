@@ -513,6 +513,20 @@ returned, so it is never quoted: the line only says `a watch you set up`. A plai
 no one's leave, and a refused call has no reason to give. The words come from the conversation as it happened and say
 what started the work, not that this exact call was what you meant.
 
+**A call that may have happened is never run again on its own.** A call that changes or sends something can fail in two
+ways: the service said no (nothing happened), or the answer never came (the connection dropped, the time ran out, the
+run was stopped, the program crashed) and nobody knows: the mail may be in the inbox, the post may be live. After the
+second kind the log says `UNCERTAIN` and the model is told the outcome is unknown, not to repeat the call, to find out
+whether it happened (the Sent folder, the timeline, the file) and to tell you. The same call, with its arguments in any
+order, then **asks you first**, even if a rule or an "always allow" would let it through, and says why: an earlier
+attempt ended without a clear answer. It is refused where nobody can be asked (a scheduled job). If you allow it and it
+answers, it is no longer in doubt. A call with different arguments is a different call and is not held. Which failures
+count: a timeout, a stop or a crash of any acting tool; a lost connection after an email's last byte was sent (an email
+the server accepted is a success even if saying goodbye fails); an X post that got no answer, a server error, or no id
+back; an MCP tool call whose server went quiet or fell over (a refusal from the server is a plain failure). Reads are
+never held. This is kept per conversation, not across a restart; a scheduled job that had already acted when it failed or
+was stopped is still never run again, as before.
+
 ```bash
 ./tal log              # the last 20 calls
 ./tal log 100          # the last 100

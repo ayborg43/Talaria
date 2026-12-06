@@ -89,3 +89,11 @@ func TestTheActivityLineShowsTheReason(t *testing.T) {
 		t.Fatalf("the reason is not shown:\n%s", out)
 	}
 }
+
+func TestTheActivityLineMarksAnUncertainCall(t *testing.T) {
+	g := &Guard{Audit: &Log{Path: filepath.Join(t.TempDir(), "audit.log")}}
+	g.For("chat", "telegram", 5).Record(agent.Entry{Tool: "send_email", Allowed: true, Acts: true, Via: "prompt", Status: "uncertain"})
+	if out := (ChatPermissions{G: g, Gateway: "telegram"}).Activity(5, 5); !strings.Contains(out, "send_email UNCERTAIN") {
+		t.Fatalf("%s", out)
+	}
+}

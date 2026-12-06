@@ -408,9 +408,9 @@ func (c *Client) Call(ctx context.Context, tool string, args json.RawMessage) (s
 	res, err := c.rawCall(ctx, "tools/call", map[string]any{"name": tool, "arguments": argObj}, extra)
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return "", unsure(ctx.Err())
 		}
-		return "", err
+		return "", unsure(err)
 	}
 	return renderResult(res)
 }

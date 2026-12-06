@@ -154,6 +154,8 @@ func Format(r Record) string {
 	switch {
 	case !r.Allowed:
 		verdict = "REFUSED"
+	case r.Status == "uncertain":
+		verdict = "UNCERTAIN"
 	case r.Status == "error":
 		verdict = "failed"
 	}

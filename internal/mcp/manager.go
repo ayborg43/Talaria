@@ -212,7 +212,7 @@ func (m *Manager) Register(r *tool.Registry) {
 					defer cancel()
 					out, err := client.Call(ctx, name, args)
 					if err != nil && ctx.Err() == context.DeadlineExceeded {
-						return "", fmt.Errorf("timed out after %s", timeout)
+						return "", tool.Uncertain(fmt.Errorf("timed out after %s", timeout))
 					}
 					return out, err
 				},

@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"talaria/internal/tool"
 )
 
 // API is the X v2 API. Tests point the client at a local server instead.
@@ -77,12 +79,12 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	resp, err := c.http().Do(req)
 	if err != nil {
-		return fmt.Errorf("X is not answering: %w", err)
+		return writeUnsure(method, fmt.Errorf("X is not answering: %w", err))
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return err
+		return writeUnsure(method, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var envelope struct {
@@ -102,7 +104,11 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 				return fmt.Errorf("X says no: %s", msg)
 			}
 		}
-		return fmt.Errorf("X says no: HTTP %d", resp.StatusCode)
+		err := fmt.Errorf("X says no: HTTP %d", resp.StatusCode)
+		if resp.StatusCode >= 500 {
+			return writeUnsure(method, err)
+		}
+		return err
 	}
 	if out == nil {
 		return nil
@@ -221,7 +227,16 @@ func (c *Client) Post(ctx context.Context, text, replyTo string) (Posted, error)
 		return Posted{}, err
 	}
 	if posted.ID == "" {
-		return Posted{}, fmt.Errorf("X did not say what it published")
+		return Posted{}, tool.Uncertain(fmt.Errorf("X did not say what it published"))
 	}
 	return posted, nil
+}
+
+// writeUnsure marks a failure of a request that writes something (a post) as one after which it may have gone
+// through: the request was sent and the answer did not come. A request that only reads has nothing to be unsure of.
+func writeUnsure(method string, err error) error {
+	if method == http.MethodGet {
+		return err
+	}
+	return tool.Uncertain(err)
 }

@@ -12,8 +12,11 @@ import (
 	"mime"
 	"net"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"time"
+
+	"talaria/internal/tool"
 )
 
 // Outgoing is a message to send.
@@ -212,9 +215,15 @@ func smtpDeliver(server string, upgrade bool, auth smtp.Auth, from string, to []
 		return fmt.Errorf("the message could not be written")
 	}
 	if err := w.Close(); err != nil {
-		return fmt.Errorf("the mail server refused the message")
+		var refused *textproto.Error
+		if errors.As(err, &refused) { // the server answered, and said no
+			return fmt.Errorf("the mail server refused the message")
+		}
+		// The whole message went out and the answer never came, so the server may have accepted it.
+		return tool.Uncertain(fmt.Errorf("the connection to the mail server was lost before it said whether it took the message"))
 	}
-	return c.Quit()
+	c.Quit() // the server has accepted the message; a failure to say goodbye does not undo it
+	return nil
 }
 
 // Send builds, sends and files a copy in Sent (best effort: a filed copy

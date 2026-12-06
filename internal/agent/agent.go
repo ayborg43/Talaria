@@ -167,12 +167,59 @@ type Agent struct {
 	messages []provider.Message
 	tainted  int32 // set once an untrusted tool has run; atomic, as parallel tools update it
 	acted    int32 // set once a call that changes or sends something has run; atomic, for the same reason
+	// unsure is the calls of this conversation that ended without a clear answer (see tool.Uncertain). It is made
+	// before the agent is copied for a call the user approved, so the copy and the original share it.
+	unsure *unsureSet
 }
 
 // Acted reports whether this conversation has run a call that changes or sends something: a command, a file
 // written, a mail sent, a click in the browser, a post. A run that has acted and then fails is not safe to
 // simply run again, since whatever it did would be done twice.
 func (a *Agent) Acted() bool { return atomic.LoadInt32(&a.acted) == 1 }
+
+// unsureSet remembers the calls whose outcome is not known, by name and arguments.
+type unsureSet struct {
+	mu sync.Mutex
+	m  map[string]bool
+}
+
+var unsureInit sync.Mutex // guards making the set, which a parallel call and its siblings may do together
+
+func (a *Agent) unsureCalls() *unsureSet {
+	unsureInit.Lock()
+	defer unsureInit.Unlock()
+	if a.unsure == nil {
+		a.unsure = &unsureSet{m: map[string]bool{}}
+	}
+	return a.unsure
+}
+
+func (u *unsureSet) has(key string) bool { u.mu.Lock(); defer u.mu.Unlock(); return u.m[key] }
+func (u *unsureSet) add(key string)      { u.mu.Lock(); u.m[key] = true; u.mu.Unlock() }
+func (u *unsureSet) drop(key string)     { u.mu.Lock(); delete(u.m, key); u.mu.Unlock() }
+
+// callKey names a call by its tool and its arguments with the keys in a fixed order, so the same call written
+// with its arguments in another order is the same call.
+func callKey(name, args string) string {
+	var v any
+	if json.Unmarshal([]byte(args), &v) == nil {
+		if b, err := json.Marshal(v); err == nil {
+			args = string(b)
+		}
+	}
+	return name + "\x00" + args
+}
+
+const (
+	// unsureNote is what the model is told when a call that changes or sends something ended without a clear answer.
+	unsureNote = " The call may already have taken effect, so do not repeat it. Find out whether it did (look in the service itself: " +
+		"the Sent folder, the timeline, the file) and tell the user what you found. It will not run again unless the user approves it."
+	// unsureWhy is what the user is told when asked about that same call again.
+	unsureWhy = "An earlier attempt at exactly this ended without a clear answer, so it may already have happened. Check first; allow it only if it did not."
+	// unsureRefused is what the model is told when that approval is not given, or cannot be asked for.
+	unsureRefused = "error: not run: an earlier attempt at exactly this call ended without a clear answer, so it may already have happened, " +
+		"and doing it again could do it twice. Find out whether it did, and tell the user. Do not look for another way to do the same thing."
+)
 
 // MarkActed records that something was changed or sent on this conversation's behalf, as when a helper it
 // started did so.
@@ -462,6 +509,7 @@ func (a *Agent) execute(ctx context.Context, call provider.ToolCall) execResult 
 // CallApproved runs a call the user has already allowed, without asking again. The permission rules still apply: a
 // tool a rule denies is not run because someone once said yes.
 func (a *Agent) CallApproved(ctx context.Context, name string, args json.RawMessage) (string, error) {
+	a.unsureCalls() // before the copy, so what the copy learns about an uncertain call is kept
 	quiet := *a
 	quiet.Approve, quiet.Defer = nil, nil
 	if len(args) == 0 {
@@ -521,6 +569,16 @@ func (a *Agent) executeAs(ctx context.Context, call provider.ToolCall, approved 
 		verdict = Verdict{Action: Ask, Via: "outside content"}
 		flagged = true
 	}
+	// A call that changes or sends something and ended without a clear answer may have happened: the same call is
+	// never run again on the model's say-so, whatever a rule or an earlier yes allowed. The user can approve it anew.
+	key, repeat := "", false
+	if entry.Acts {
+		key = callKey(call.Name, call.Arguments)
+		if !approved && (verdict.Action == Allow || verdict.Action == Ask) && a.unsureCalls().has(key) {
+			verdict, repeat = Verdict{Action: Ask, Via: "uncertain earlier"}, true
+			flagged = false
+		}
+	}
 	entry.Via, entry.Rule = verdict.Via, verdict.Rule
 	switch verdict.Action {
 	case Deny:
@@ -528,7 +586,7 @@ func (a *Agent) executeAs(ctx context.Context, call provider.ToolCall, approved 
 	case HandOff:
 		return a.handOff(ctx, call, &entry)
 	case Ask:
-		if !flagged {
+		if !flagged && !repeat {
 			entry.Via = "prompt"
 		}
 		shown := call.Arguments
@@ -546,11 +604,19 @@ func (a *Agent) executeAs(ctx context.Context, call provider.ToolCall, approved 
 			entry.Via = "approved"
 		default:
 			if a.Defer != nil {
-				if note, ok := a.Defer(ctx, Request{Name: name, Tool: call.Name, Args: call.Arguments, Shown: shown, Why: risk.Note(), Flagged: flagged}); ok {
+				why := risk.Note()
+				if repeat {
+					why = unsureWhy + " " + why
+				}
+				if note, ok := a.Defer(ctx, Request{Name: name, Tool: call.Name, Args: call.Arguments, Shown: shown, Why: why, Flagged: flagged}); ok {
 					metrics.Inc("talaria_approvals_total", "decision", "deferred")
 					entry.Status = "waiting for permission"
 					return execResult{text: note}
 				}
+			}
+			if repeat && (a.Approve == nil || a.RefuseRisky) { // nobody can be asked: it is not run
+				metrics.Inc("talaria_approvals_total", "decision", "denied")
+				return execResult{text: unsureRefused}
 			}
 			if a.RefuseRisky && risk != 0 {
 				metrics.Inc("talaria_approvals_total", "decision", "denied")
@@ -558,6 +624,9 @@ func (a *Agent) executeAs(ctx context.Context, call provider.ToolCall, approved 
 			}
 			if a.Approve == nil || !a.Approve(name, shown) {
 				metrics.Inc("talaria_approvals_total", "decision", "denied")
+				if repeat {
+					return execResult{text: unsureRefused}
+				}
 				return execResult{text: "error: the user denied this tool call"}
 			}
 			metrics.Inc("talaria_approvals_total", "decision", "allowed")
@@ -582,9 +651,17 @@ func (a *Agent) executeAs(ctx context.Context, call provider.ToolCall, approved 
 	entry.Took = time.Since(start)
 	if err != nil {
 		entry.Status = "error"
+		if entry.Acts && tool.IsUncertain(err) {
+			entry.Status = "uncertain"
+			a.unsureCalls().add(key)
+			return execResult{text: a.scrub("error: it is not known whether this took effect: " + err.Error() + "." + unsureNote)}
+		}
 		return execResult{text: a.scrub("error: " + err.Error())}
 	}
 	entry.Status = "ok"
+	if entry.Acts {
+		a.unsureCalls().drop(key) // it ran, with the user's say-so, and answered: no longer in doubt
+	}
 	if t.Untrusted {
 		a.MarkUntrusted()
 	}
@@ -656,7 +733,7 @@ func (a *Agent) executeTool(ctx context.Context, t tool.Tool, args string) (tool
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				done <- outcome{err: fmt.Errorf("the tool crashed: %v", r)}
+				done <- outcome{err: tool.Uncertain(fmt.Errorf("the tool crashed: %v", r))}
 			}
 		}()
 		out, err := t.Execute(tctx, []byte(args))
@@ -667,9 +744,9 @@ func (a *Agent) executeTool(ctx context.Context, t tool.Tool, args string) (tool
 		return o.out, o.err
 	case <-tctx.Done():
 		if ctx.Err() != nil { // the run itself ended; the timeout did not fire
-			return tool.Result{}, ctx.Err()
+			return tool.Result{}, tool.Uncertain(ctx.Err())
 		}
-		return tool.Result{}, fmt.Errorf("timed out after %s", timeout)
+		return tool.Result{}, tool.Uncertain(fmt.Errorf("timed out after %s", timeout))
 	}
 }
 
