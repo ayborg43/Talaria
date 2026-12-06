@@ -62,3 +62,38 @@ func TestSessionSearchToolOmittedWithoutDB(t *testing.T) {
 		t.Fatal("memory tool should still register")
 	}
 }
+
+// A note that looks like it corrects an older one is added, and the model is told of the older one in the same answer,
+// so it can supersede it at once instead of leaving two notes that disagree.
+func TestAddingANoteLikeAnOldOneSaysSoSoItCanBeSuperseded(t *testing.T) {
+	notes := &Notes{Dir: t.TempDir()}
+	notes.Add(User, "Lives in Lagos", "s0")
+	said := []string{"I moved to Abuja last month, so I live in Abuja now"}
+	reg := tool.NewRegistry()
+	RegisterTools(reg, notes, nil, "s1", "", func() []string { return said })
+	run := func(args string) string {
+		tl, _ := reg.Get("memory")
+		out, err := tl.Run(context.Background(), json.RawMessage(args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	out := run(`{"action":"add","target":"user","content":"Lives in Abuja","quote":"I live in Abuja now"}`)
+	if !strings.Contains(out, "Similar notes are already stored") || !strings.Contains(out, `"Lives in Lagos"`) || !strings.Contains(out, "action=supersede") {
+		t.Fatalf("%s", out)
+	}
+	// The model does as it is told: the old note goes, and nothing says so a second time.
+	out = run(`{"action":"supersede","target":"user","old":"Lagos","content":"Lives in Abuja","quote":"I live in Abuja now"}`)
+	if strings.Contains(out, "Similar") {
+		t.Fatalf("%s", out)
+	}
+	if p := notes.Prompt(); strings.Contains(p, "Lagos") {
+		t.Fatalf("the old note is still there:\n%s", p)
+	}
+	// An unrelated note gets no hint.
+	if out := run(`{"action":"add","target":"user","content":"Allergic to penicillin","quote":"so I live in Abuja now"}`); strings.Contains(out, "Similar") {
+		t.Fatalf("%s", out)
+	}
+}

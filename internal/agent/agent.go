@@ -166,6 +166,10 @@ type Agent struct {
 	// CompactAt is how many characters of conversation the model is sent before the older turns are replaced by a
 	// summary (see compress.go). 0 never summarizes.
 	CompactAt int
+	// OfferSkillAfter is how many tool calls one run may make before the model is reminded that it can offer to save
+	// the task as a skill (see skillOffer). 0 never. It is for a conversation with a person in it, who can say yes:
+	// the offer is one line in the reply, and saving still asks.
+	OfferSkillAfter int
 
 	messages []provider.Message
 	// summary stands for the first summaryN messages after the system prompt, in what the model is sent; the stored
@@ -178,6 +182,10 @@ type Agent struct {
 	// unsure is the calls of this conversation that ended without a clear answer (see tool.Uncertain). It is made
 	// before the agent is copied for a call the user approved, so the copy and the original share it.
 	unsure *unsureSet
+	// offering is set for the rest of a run once it has gone on long enough to be worth offering as a skill; lastOffer
+	// is when that last happened, so a long conversation is not asked about every task.
+	offering  bool
+	lastOffer time.Time
 }
 
 // Acted reports whether this conversation has run a call that changes or sends something: a command, a file
@@ -381,6 +389,8 @@ func (a *Agent) Run(ctx context.Context, input string) (string, error) {
 		steps = defaultMaxSteps
 	}
 	emptyRetried := false
+	a.offering = false
+	calls, saved := 0, false
 
 	for i := 0; i < steps; i++ {
 		if a.BeforeModel != nil {
@@ -430,6 +440,11 @@ func (a *Agent) Run(ctx context.Context, input string) (string, error) {
 		}
 
 		a.runCalls(ctx, reply.ToolCalls)
+		calls += len(reply.ToolCalls)
+		for _, c := range reply.ToolCalls {
+			saved = saved || BaseTool(c.Name) == "skill_save"
+		}
+		a.considerSkillOffer(calls, saved)
 	}
 	return "", fmt.Errorf("stopped after %d steps without a final answer", steps)
 }
@@ -438,10 +453,13 @@ func (a *Agent) Run(ctx context.Context, input string) (string, error) {
 // history, with Context added to the system prompt.
 func (a *Agent) requestMessages() []provider.Message {
 	history := a.dropOldImages(a.withSummary())
-	if a.Context == nil {
-		return history
+	extra := ""
+	if a.Context != nil {
+		extra = a.Context()
 	}
-	extra := a.Context()
+	if a.offering {
+		extra += skillOffer(a.OfferSkillAfter)
+	}
 	if extra == "" {
 		return history
 	}
@@ -898,4 +916,35 @@ func (a *Agent) SetSystem(s string) {
 	case len(a.messages) > 0 && s != "":
 		a.messages = append([]provider.Message{{Role: provider.RoleSystem, Content: s}}, a.messages...)
 	}
+}
+
+// skillOfferGap is how long after one reminder the next may come: a person who runs several long tasks in an hour is
+// offered one skill, not one each.
+const skillOfferGap = 2 * time.Hour
+
+// considerSkillOffer starts the reminder once a run has made enough calls, if it can be acted on: the skill tool is
+// there and not refused, the run is not read-only or a subagent's, the model has not already saved one, and none was
+// asked about lately. The reminder is added to the system prompt for the rest of the run and is not kept in the history.
+func (a *Agent) considerSkillOffer(calls int, saved bool) {
+	if a.OfferSkillAfter <= 0 || calls < a.OfferSkillAfter || a.offering || saved || a.ReadOnly || a.Label != "" {
+		return
+	}
+	if time.Since(a.lastOffer) < skillOfferGap {
+		return
+	}
+	if a.Tools == nil {
+		return
+	}
+	if _, ok := a.Tools.Get("skill_save"); !ok || (a.ToolAllowed != nil && !a.ToolAllowed("skill_save")) {
+		return
+	}
+	a.offering = true
+	a.lastOffer = time.Now()
+}
+
+// skillOffer is the reminder. It asks for one line and nothing else, so a task that was a one-off costs the person nothing.
+func skillOffer(calls int) string {
+	return fmt.Sprintf("\n\nThis task has now taken %d or more tool calls. If it went well and could plausibly come up again, "+
+		"end your final reply with ONE line offering to save it as a skill, and do nothing more about it until the person says yes "+
+		"(skill_view save-what-worked says how). If it was a one-off, or went badly, say nothing about skills.", calls)
 }

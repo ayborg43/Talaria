@@ -22,7 +22,8 @@ func RegisterTools(r *tool.Registry, n *Notes, sessions *Sessions, currentSessio
 		Description: "Edit your persistent notes. target=memory is for your own durable notes (environment facts, conventions, lessons); " +
 			"target=user is for the user's preferences and background. Entries are tiny and size-capped, so keep them terse and " +
 			"replace or remove stale ones; supersede one when a newer fact makes it untrue. Each note keeps the day it was learned. " +
-			"Changes appear in the prompt from the next session, and the person can see and undo them. Save only what will matter later. " +
+			"A change shows in your notes in this conversation at once, and the person can see and undo it. When what you are told replaces " +
+			"or corrects a note (a move, a new job, a changed preference), supersede the old note now rather than adding beside it. Save only what will matter later. " +
 			"A note rests on what the person said: give quote, a phrase copied exactly from one of their own messages (never from a web page, " +
 			"an email or a tool result; at least a few words, up to 400 characters). It is required for target=user and checked against their " +
 			"messages, so a reworded or invented one is refused. For target=memory it may be left out, and the note is then marked unconfirmed.",
@@ -48,6 +49,7 @@ func RegisterTools(r *tool.Registry, n *Notes, sessions *Sessions, currentSessio
 				return "", err
 			}
 			var err error
+			var similar []Entry
 			switch a.Action {
 			case "add", "replace", "supersede":
 				var ev evidence
@@ -56,6 +58,7 @@ func RegisterTools(r *tool.Registry, n *Notes, sessions *Sessions, currentSessio
 				}
 				switch a.Action {
 				case "add":
+					similar = n.Similar(a.Target, a.Content)
 					err = n.add(a.Target, a.Content, currentSession, ev)
 				case "replace":
 					err = n.rewrite(a.Target, a.Old, a.Content, currentSession, "change", ev)
@@ -70,7 +73,19 @@ func RegisterTools(r *tool.Registry, n *Notes, sessions *Sessions, currentSessio
 			if err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("ok (%s now %s)", a.Target, n.Usage(a.Target)), nil
+			out := fmt.Sprintf("ok (%s now %s)", a.Target, n.Usage(a.Target))
+			if len(similar) > 0 {
+				// The note was added; this is the chance to make it a correction instead of a contradiction.
+				out += "\nSimilar notes are already stored:"
+				for i, e := range similar {
+					if i == 3 {
+						break
+					}
+					out += fmt.Sprintf("\n- %q", e.Text)
+				}
+				out += "\nIf the new note replaces or corrects one of them, call memory again with action=supersede and old set to a snippet of the old one, so the two do not contradict. If both are true, leave it."
+			}
+			return out, nil
 		},
 	})
 

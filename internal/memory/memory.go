@@ -237,6 +237,51 @@ var handWritten = evidence{confirmed: true}
 func (ev evidence) unconfirmed() bool { return !ev.confirmed }
 func (ev evidence) shown() string     { return ev.quote }
 
+// Similar lists the notes that look like they are about the same thing as text without being the same: most of the
+// shorter one's words appear in the other ("Lives in Lagos" and "Lives in Abuja"). It is only a hint, for telling a
+// writer that a new note may be correcting an old one, and it never changes anything.
+func (n *Notes) Similar(t Target, text string) []Entry {
+	entries, err := n.load(t)
+	if err != nil {
+		return nil
+	}
+	want := words(text)
+	if len(want) < 2 {
+		return nil
+	}
+	var out []Entry
+	for _, e := range entries {
+		if strings.EqualFold(oneLine(e.Text), oneLine(text)) {
+			continue
+		}
+		have := words(e.Text)
+		if len(have) < 2 {
+			continue
+		}
+		shared := 0
+		for w := range want {
+			if have[w] {
+				shared++
+			}
+		}
+		if float64(shared)/float64(min(len(want), len(have))) >= 0.5 {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// words is the set of lower-case words of two letters or more in s.
+func words(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(Fold(s)), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if len([]rune(w)) >= 2 {
+			out[w] = true
+		}
+	}
+	return out
+}
+
 // Add appends a dated note; an exact duplicate is a no-op.
 func (n *Notes) Add(t Target, text, source string) error { return n.add(t, text, source, handWritten) }
 

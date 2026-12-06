@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -473,6 +474,9 @@ func (rt *Runtime) CanNotify() bool { return rt.notifier() != nil }
 // AsksOnlyToDestroy reports whether agents ask permission only for what deletes or posts, as opposed to the strict way.
 func (rt *Runtime) AsksOnlyToDestroy() bool { return rt.cfg.Ask == agent.AskDestructive }
 
+// skillOfferAfter is how many tool calls a run makes before the agent may offer to save the task as a skill.
+const skillOfferAfter = 6
+
 // NewAgent starts a fresh conversation with its own history session. Notes and
 // the skill index are read now, so the prompt stays stable for the conversation.
 func (rt *Runtime) NewAgent(o AgentOptions) *agent.Agent {
@@ -495,7 +499,8 @@ func (rt *Runtime) NewAgent(o AgentOptions) *agent.Agent {
 	if o.ExtraSystem != "" {
 		system += "\n\n" + o.ExtraSystem
 	}
-	system += fmt.Sprintf("\n\n%s%s", rt.notes.Prompt(), rt.skills.Index())
+	notesBlock := rt.notes.Prompt()
+	system += fmt.Sprintf("\n\n%s%s", notesBlock, rt.skills.Index())
 
 	ag := &agent.Agent{
 		Provider:       rt.provider,
@@ -508,6 +513,9 @@ func (rt *Runtime) NewAgent(o AgentOptions) *agent.Agent {
 		BeforeModel:    rt.budget.take,
 		CompactAt:      rt.cfg.ContextChars,
 		Activity:       o.Activity,
+	}
+	if o.personTyping() && o.Approve != nil { // someone is there to say yes to saving it
+		ag.OfferSkillAfter = skillOfferAfter
 	}
 	if o.ChatID != 0 && rt.cfg.Watches != nil { // web_fetch is always there to watch, with or without a connected service
 		watch.RegisterTools(tools, rt.WatchBinding(o.Gateway, o.ChatID, tools, ag.Call, !o.NoCron))
@@ -525,6 +533,23 @@ func (rt *Runtime) NewAgent(o AgentOptions) *agent.Agent {
 		if sessions != nil && (m.Role == provider.RoleUser || m.Role == provider.RoleAssistant) {
 			sessions.Add(sessionID, string(m.Role), scrub(m.Content)) // history is searchable and long-lived: no secrets in it
 		}
+	}
+	// A note changed in this conversation shows in the notes the model reads from its next step on, so a correction
+	// told once is not contradicted by the old note for the rest of the conversation. Only the notes block is
+	// replaced: whatever else was added to the prompt since (a persona's instructions) stays.
+	if t, ok := tools.Get("memory"); ok {
+		run := t.Run
+		t.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
+			out, err := run(ctx, args)
+			if err == nil {
+				if fresh := rt.notes.Prompt(); fresh != notesBlock && strings.Contains(ag.System, notesBlock) {
+					ag.SetSystem(strings.Replace(ag.System, notesBlock, fresh, 1))
+					notesBlock = fresh
+				}
+			}
+			return out, err
+		}
+		tools.Register(t)
 	}
 	rt.follow(ag, rt.env) // after the agent exists: subagents follow its model, approval and environment
 	ag.Handoff = o.Handoff

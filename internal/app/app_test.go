@@ -465,3 +465,37 @@ func TestTheModelIsToldToAnswerWhatWasAskedAndSearchHonestly(t *testing.T) {
 		}
 	}
 }
+
+// A fact told once is in the notes the model reads from its next step on: the old note is not left in the prompt to
+// contradict it for the rest of the conversation, and what else was added to the prompt stays.
+func TestANoteWrittenInAConversationReplacesTheOldOneInThePromptAtOnce(t *testing.T) {
+	home := t.TempDir()
+	notes := &memory.Notes{Dir: filepath.Join(home, "memories")}
+	notes.Add(memory.User, "Lives in Lagos", "s0")
+
+	var systems []string
+	step := 0
+	p := chatFunc(func(_ context.Context, req provider.Request) (provider.Message, error) {
+		systems = append(systems, req.Messages[0].Content)
+		step++
+		if step == 1 {
+			return toolCall("memory", `{"action":"supersede","target":"user","old":"Lagos","content":"Lives in Abuja","quote":"I live in Abuja now"}`), nil
+		}
+		return provider.Message{Role: provider.RoleAssistant, Content: "noted"}, nil
+	})
+	rt := Open(Config{Home: home, Provider: p, Model: "m"})
+	defer rt.Close()
+	a := rt.NewAgent(AgentOptions{ExtraSystem: "PERSONA-TEXT"})
+	if _, err := a.Run(context.Background(), "I live in Abuja now"); err != nil {
+		t.Fatal(err)
+	}
+	if len(systems) != 2 {
+		t.Fatalf("%d model calls", len(systems))
+	}
+	if !strings.Contains(systems[0], "Lives in Lagos") || strings.Contains(systems[0], "Abuja") {
+		t.Fatalf("the first step sees the old notes:\n%s", systems[0])
+	}
+	if strings.Contains(systems[1], "Lagos") || !strings.Contains(systems[1], "Lives in Abuja") || !strings.Contains(systems[1], "PERSONA-TEXT") {
+		t.Fatalf("the next step sees the new notes, and still the rest of the prompt:\n%s", systems[1])
+	}
+}

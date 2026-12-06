@@ -86,3 +86,21 @@ func TestADigestWithManyChangesIsBounded(t *testing.T) {
 		t.Fatalf("%d lines:\n%s", got, out)
 	}
 }
+
+func TestSimilarNotesAreFoundButNothingIsChanged(t *testing.T) {
+	n := digestNotes(t)
+	n.Add(User, "Lives in Lagos", "s1")
+	n.Add(User, "Prefers short replies", "s1")
+	n.Add(User, "Works as a nurse", "s1")
+
+	got := n.Similar(User, "Lives in Abuja")
+	if len(got) != 1 || got[0].Text != "Lives in Lagos" {
+		t.Fatalf("%+v", got)
+	}
+	if len(n.Similar(User, "Allergic to penicillin")) != 0 || len(n.Similar(User, "Lives in Lagos")) != 0 || len(n.Similar(User, "Tea")) != 0 {
+		t.Fatal("an unrelated note, the same note and a single word are not similar")
+	}
+	if entries, _, _, _ := n.Entries(User); len(entries) != 3 {
+		t.Fatalf("the hint changed the notes: %+v", entries)
+	}
+}
