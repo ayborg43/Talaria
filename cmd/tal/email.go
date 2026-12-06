@@ -150,7 +150,7 @@ func mailEnvDeny() []string {
 		"TALARIA_EMAIL_AUTH", "TALARIA_EMAIL_CLIENT_ID", "TALARIA_EMAIL_CLIENT_SECRET", "TALARIA_EMAIL_TENANT"}
 }
 
-const emailUsage = "usage: tal email [days] [unread] | tal email folders | tal email read <id> | tal email login [-no-browser] | tal email logout"
+const emailUsage = "usage: tal email [days] [unread] | tal email folders | tal email read <id> | tal email login [-no-browser] | tal email logout | tal email style [learn | forget]"
 
 // runEmail is `tal email`: list recent mail, or read one message, to check that the mailbox signs in and
 // reads correctly. It needs no model and no key, and like the tools it only reads.

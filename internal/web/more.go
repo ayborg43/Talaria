@@ -67,7 +67,18 @@ func (s *Server) profileGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"profile": s.Notes.Profile(), "user": s.notesFor(memory.User), "memory": s.notesFor(memory.Agent),
-		"learned": s.Notes.Changes(20)})
+		"learned": s.Notes.Changes(20), "style": s.styleView()})
+}
+
+// styleView is the writing style as Settings shows it: the description, where it came from, whether the owner has
+// allowed reading the Sent folder, and whether this server can.
+func (s *Server) styleView() map[string]any {
+	p := s.Notes.Profile()
+	return map[string]any{
+		"text": p.Style, "at": p.StyleAt, "from": p.StyleFrom,
+		"allowed": s.Cfg != nil && s.Cfg.Email.LearnStyle,
+		"can":     s.Mailbox != nil && s.Sources.LearnStyle != nil,
+	}
 }
 
 // profilePost saves the profile, or adds, changes or removes one note. A note
@@ -84,7 +95,12 @@ func (s *Server) profilePost(w http.ResponseWriter, r *http.Request) {
 		Onboarded *bool `json:"onboarded"`
 		// Undo puts back one change from the recently learned list, by its id.
 		Undo string `json:"undo"`
-		Note *struct {
+		// Style replaces the writing style with the person's own words; empty forgets it. LearnStyle allows or stops
+		// reading the Sent folder to describe how they write, and LearnNow does it now.
+		Style      *string `json:"style"`
+		LearnStyle *bool   `json:"learn_style"`
+		LearnNow   bool    `json:"learn_now"`
+		Note       *struct {
 			Target string `json:"target"` // user or memory
 			Index  *int   `json:"index"`  // nil adds a note
 			Old    string `json:"old"`
@@ -98,6 +114,32 @@ func (s *Server) profilePost(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case in.Undo != "":
 		err = s.Notes.Undo(in.Undo)
+	case in.Style != nil:
+		err = s.Notes.SetStyle(*in.Style)
+	case in.LearnStyle != nil:
+		if s.Cfg == nil {
+			fail(w, http.StatusNotImplemented, "settings cannot be saved here")
+			return
+		}
+		s.Cfg.Email.LearnStyle = *in.LearnStyle
+		if !s.writeConfig(w) {
+			return
+		}
+	case in.LearnNow:
+		if s.Sources.LearnStyle == nil || s.Mailbox == nil {
+			fail(w, http.StatusNotImplemented, "there is no mailbox set up to learn from")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+		defer cancel()
+		if _, _, lerr := s.Sources.LearnStyle(ctx); lerr != nil {
+			code := http.StatusBadGateway
+			if errors.Is(lerr, memory.ErrStyleByHand) {
+				code = http.StatusBadRequest
+			}
+			fail(w, code, lerr.Error())
+			return
+		}
 	case in.Onboarded != nil:
 		p := s.Notes.Profile()
 		p.Onboarded = *in.Onboarded

@@ -379,6 +379,9 @@ type Email struct {
 	ClientSecret    string `json:"client_secret,omitempty"`
 	ClientSecretEnv string `json:"client_secret_env,omitempty"`
 	Tenant          string `json:"tenant,omitempty"` // Microsoft: "common" (the default), "organizations", "consumers", a domain or a tenant ID
+	// LearnStyle lets Talaria read the Sent folder, once a month, to describe how the owner writes (style only: how formal,
+	// how long, how they open and sign off) so that drafts sound like them. Off unless the owner turns it on.
+	LearnStyle bool `json:"learn_style,omitempty"`
 }
 
 // ValidCalendarName reports whether name fits a calendar: lower-case letters,

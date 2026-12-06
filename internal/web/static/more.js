@@ -838,6 +838,31 @@ function notesCard(target, title, hint, view) {
     h('button', { class: 'btn small primary', type: 'button', text: 'Add', onclick: async () => { if (fresh.value.trim() && await saveMe({ note: { target, text: fresh.value } }, 'Added. It is used from the next conversation.')) fresh.value = ''; } }))));
   return card;
 }
+// How you write email. It is learned from your Sent folder only if you allow it, shown here in full, and yours to
+// edit or forget: it describes style (how formal, how long, how you open and sign off) and holds nothing from the mail.
+function styleCard(st) {
+  st = st || {};
+  const area = h('textarea', { class: 'notearea', rows: '3', maxlength: '500', 'aria-label': 'How you write email', placeholder: 'How you write: casual or formal, short or long, how you open and sign off' });
+  area.value = st.text || '';
+  const card = h('div', { class: 'card' }, h('h2', null, 'How you write'),
+    h('div', { class: 'field-note', text: 'Used when it drafts email or messages as you, so they sound like you. It describes style only.' }), area);
+  if (st.text) card.append(h('div', { class: 'field-note', text: st.from > 0 ? 'Learned ' + st.at + ' from ' + st.from + ' of your sent messages.' : 'Written by you.' }));
+  card.append(h('div', { class: 'btn-row' },
+    h('button', { class: 'btn small', type: 'button', text: 'Save', onclick: () => { if (area.value.trim() !== (st.text || '')) saveMe({ style: area.value }, area.value.trim() ? 'Saved.' : 'Forgotten.'); } }),
+    st.text ? h('button', { class: 'btn small danger', type: 'button', text: 'Forget', onclick: () => saveMe({ style: '' }, 'Forgotten.') }) : null));
+  if (st.can) {
+    card.append(h('label', { class: 'opt' + (st.allowed ? ' on' : '') },
+      h('input', { type: 'checkbox', checked: !!st.allowed, onchange: (e) => saveMe({ learn_style: e.target.checked }, e.target.checked ? 'It will learn how you write, once a month.' : 'It will not read your sent mail.') }),
+      h('span', { class: 'grow' }, h('b', { text: 'Learn from my sent mail' }),
+        h('span', { class: 's', text: 'Reads your Sent folder once a month. Quotes, links, addresses and numbers are removed, the text is shown to the model once, and only the description above is kept. Something you wrote here is never replaced.' }))));
+    card.append(h('div', { class: 'btn-row' }, h('button', { class: 'btn', type: 'button', text: 'Learn from my sent mail now', onclick: async (e) => {
+      e.target.disabled = true;
+      if (await saveMe({ learn_now: true }, 'Learned how you write.')) return;
+      e.target.disabled = false;
+    } })));
+  }
+  return card;
+}
 // What the agent learned lately, and the way back: every change in the notes can be undone from here, so a
 // wrong inference never steers the next job without the person having had a chance to see it.
 function learnedCard(learned) {
@@ -902,6 +927,7 @@ function paneYou() {
     backupCard(),
     themeCard(p),
     notesCard('user', 'What it knows about you', 'The agent writes these as it learns; you can correct or remove any of them.', me.user),
+    styleCard(me.style),
     notesCard('memory', 'Its own notes', 'What it has noted about its work and this setup.', me.memory),
     learnedCard(me.learned),
   ];

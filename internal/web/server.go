@@ -130,6 +130,9 @@ type Sources struct {
 	// ConsolidateMemory reads the conversations since the last review and updates the notes. It is run by the
 	// server on its own and from Settings; nil leaves the pass out.
 	ConsolidateMemory func(ctx context.Context, force bool) (memory.Consolidation, error)
+	// LearnStyle reads the Sent folder and keeps a description of how the person writes, returning how many sent
+	// messages it drew on. It is only asked for by the person, in Settings; nil leaves the writing style out.
+	LearnStyle func(ctx context.Context) (string, int, error)
 	// Runs connects the Activity view to steering a running task and following up a finished one. Nil leaves
 	// those out; the record itself is Server.Runs.
 	Runs *RunHooks

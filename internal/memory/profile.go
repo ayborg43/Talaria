@@ -21,6 +21,12 @@ type Profile struct {
 	// Onboarded is set once the user has been through the first-day introduction (or waved it away), so the
 	// app stops offering it. It is for the page alone and is never put in the prompt.
 	Onboarded bool `json:"onboarded,omitempty"`
+	// Style is how the user writes email, learned from their Sent mail when they allowed it, or written by them. StyleAt is
+	// the day it was set and StyleFrom how many sent messages it was drawn from (0 when they wrote it). They are kept by
+	// SetLearnedStyle and SetStyle, not by SetProfile.
+	Style     string `json:"style,omitempty"`
+	StyleAt   string `json:"style_at,omitempty"`
+	StyleFrom int    `json:"style_from,omitempty"`
 }
 
 const (
@@ -57,11 +63,11 @@ func (n *Notes) SetProfile(p Profile) error {
 	default:
 		return errors.New("the theme is light, white, dark or auto")
 	}
-	if err := os.MkdirAll(n.Dir, 0o700); err != nil {
-		return err
-	}
-	raw, _ := json.Marshal(p)
-	return os.WriteFile(n.profilePath(), raw, 0o600)
+	defer n.lock()()
+	// The style is not part of this form: it has its own way in, and a save of the name must not undo it.
+	old := n.Profile()
+	p.Style, p.StyleAt, p.StyleFrom = old.Style, old.StyleAt, old.StyleFrom
+	return n.writeProfile(p)
 }
 
 // Entries lists a target's notes, for the app to show and edit, with how much
@@ -125,6 +131,7 @@ func (n *Notes) profilePrompt() string {
 	if p.Tone != "" {
 		fmt.Fprintf(&b, "The tone the user asks for in replies: %s\n", p.Tone)
 	}
+	b.WriteString(styleLine(p))
 	if b.Len() > 0 {
 		b.WriteByte('\n')
 	}

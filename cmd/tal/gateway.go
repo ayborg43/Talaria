@@ -663,7 +663,10 @@ func runGateway(c *cli) error {
 			srv.Public = map[string]http.Handler{whatsAppPath: waHandler}
 		}
 		// The memory review runs on the web server's own clock and from Settings, on the cheap model routine work uses.
-		srv.Sources.ConsolidateMemory = newMemoryReviewer(c.rt, backends, c.cfg.RoutineProfileName, logf).Run
+		reviewer := newMemoryReviewer(c.rt, backends, c.cfg.RoutineProfileName, logf)
+		reviewer.styleOn = func() bool { return c.cfg.Email.LearnStyle }
+		srv.Sources.ConsolidateMemory = reviewer.Run
+		srv.Sources.LearnStyle = reviewer.LearnStyle
 		if webSet.AGUIKey != "" {
 			logf("web: AG-UI clients may connect at /api/agui with TALARIA_AGUI_KEY as a bearer token")
 			logf("web: OpenAI-style clients may use /v1 with the same key (chat completions go to the web conversation)")

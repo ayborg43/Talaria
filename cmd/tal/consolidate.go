@@ -40,9 +40,12 @@ type memoryReviewer struct {
 	routine  func() string // the profile routine work runs on (a cheap one); nil is the chat's own
 	logf     func(string, ...any)
 	now      func() time.Time
+	// styleOn says whether the owner has allowed reading the Sent folder to describe how they write; nil is no.
+	styleOn func() bool
 
-	mu      sync.Mutex
-	running bool
+	mu         sync.Mutex
+	running    bool
+	styleTried time.Time // the last scheduled attempt, so a mailbox that fails is not tried every hour
 }
 
 func newMemoryReviewer(rt *app.Runtime, backends *chat.Backends, routine func() string, logf func(string, ...any)) *memoryReviewer {
@@ -82,6 +85,7 @@ func (r *memoryReviewer) Run(ctx context.Context, force bool) (memory.Consolidat
 	} else {
 		letGo = rep.Total()
 	}
+	r.refreshStyle(ctx, now)
 	since := notes.Reviewed()
 	if since.IsZero() {
 		since = now.Add(-reviewWindow)
@@ -162,4 +166,36 @@ func (r *memoryReviewer) profile() string {
 		return ""
 	}
 	return r.routine()
+}
+
+// refreshStyle learns the writing style from the Sent folder when the owner has allowed it and the description is
+// missing or old. It is the schedule's own; asking in Settings or with `tal email style learn` goes to LearnStyle.
+func (r *memoryReviewer) refreshStyle(ctx context.Context, now time.Time) {
+	if r.styleOn == nil || !r.styleOn() || r.rt.Mail() == nil || !styleDue(r.rt.Notes(), now) || now.Sub(r.styleTried) < styleRetryEvery {
+		return
+	}
+	r.styleTried = now
+	if _, n, err := r.LearnStyle(ctx); err != nil {
+		if r.logf != nil {
+			r.logf("style: %v", err)
+		}
+	} else if r.logf != nil {
+		r.logf("style: learned how you write from %d sent messages", n)
+	}
+}
+
+// LearnStyle reads the Sent folder now and keeps a description of how the person writes, on the model routine work uses.
+func (r *memoryReviewer) LearnStyle(ctx context.Context) (string, int, error) {
+	var src sentSource // a nil mailbox is no source: a typed nil inside the interface would not read as one
+	if m := r.rt.Mail(); m != nil {
+		src = m
+	}
+	if src == nil {
+		return "", 0, errors.New("no mailbox is set up to learn from")
+	}
+	be, err := r.backend()
+	if err != nil {
+		return "", 0, err
+	}
+	return learnStyle(ctx, src, r.rt.Notes(), be.Provider, be.Model, r.rt.GateModel())
 }

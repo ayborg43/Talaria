@@ -398,6 +398,13 @@ func (c *cli) runEmailCmd(args []string) error {
 	}
 	var v *vault.Vault
 	if c.cfg.EmailAuth(c.getenv) != "" { // the tokens are in the vault
+	if len(args) > 0 && args[0] == "style" { // reads the Sent folder and asks a model, so it sets the model up
+		if err := c.setupModel(false); err != nil {
+			return err
+		}
+		defer c.closeModel()
+		return c.runEmailStyle(args[1:], os.Stdout)
+	}
 		var err error
 		if v, err = openVault(c.cfg, c.home, ask, nil); err != nil && !errors.Is(err, vault.ErrNoVault) {
 			return err
