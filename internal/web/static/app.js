@@ -1276,6 +1276,7 @@ function emailCard() {
   head.append(e.available ? h('span', { class: 'pill ok', text: 'connected' }) : h('span', { class: 'pill', text: e.configured ? 'needs attention' : 'not connected' }));
   const card = h('div', { class: 'card' }, h('h2', null, 'Email'), head);
   if (e.status) card.append(h('div', { class: 'field-note', text: e.status + (e.password_source ? ' (key from ' + e.password_source + ')' : '') }));
+  if (e.auth) card.append(h('div', { class: 'field-note', text: 'This mailbox signs in with ' + (e.auth === 'google' ? 'Google' : 'Microsoft') + ', not a password, so the password fields below are not used.' }));
   card.append(
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Address', for: 'mail-address' }), h('input', { id: 'mail-address', autocomplete: 'off', type: 'text', value: e.address || '' })),
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Sign-in name, if not the address', for: 'mail-user' }), h('input', { id: 'mail-user', autocomplete: 'off', type: 'text', value: e.user || '' })),

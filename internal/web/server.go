@@ -662,9 +662,11 @@ type settingsEmail struct {
 	Server         string `json:"server,omitempty"`
 	HasPassword    bool   `json:"has_password"`
 	PasswordSource string `json:"password_source,omitempty"` // settings or environment
-	Configured     bool   `json:"configured"`
-	Available      bool   `json:"available"`
-	Status         string `json:"status,omitempty"`
+	// Auth is "google" or "microsoft" when the mailbox signs in with OAuth, which is set up and signed in to where Talaria runs.
+	Auth       string `json:"auth,omitempty"`
+	Configured bool   `json:"configured"`
+	Available  bool   `json:"available"`
+	Status     string `json:"status,omitempty"`
 }
 
 // settingsCalendar is one feed as Settings shows it: never the address itself.
@@ -786,6 +788,9 @@ func (s *Server) emailView() settingsEmail {
 		v.HasPassword, v.PasswordSource = true, "environment"
 	}
 	addr, _, pw, srv := mailbox.Merge(e.Address, e.User, e.Password, e.PasswordEnv, e.Server, s.Getenv)
+	if key := s.Cfg.EmailAuth(s.getenv); key != "" {
+		return s.oauthEmailView(v, key, addr, srv)
+	}
 	_, _, _, problems, configured := mailbox.Resolve(addr, pw, srv)
 	v.Configured = configured
 	v.Available = configured && len(problems) == 0
@@ -793,6 +798,30 @@ func (s *Server) emailView() settingsEmail {
 		v.Status = problems[0]
 	} else if configured {
 		v.Status = "reads " + addr
+	}
+	return v
+}
+
+// oauthEmailView is emailView for a mailbox that signs in with Google or Microsoft. The sign-in itself is made with
+// `tal email login` where Talaria runs, so this says what is set, not whether the tokens are fresh.
+func (s *Server) oauthEmailView(v settingsEmail, key, addr, srv string) settingsEmail {
+	v.Auth, v.Configured, v.HasPassword, v.PasswordSource = key, true, false, ""
+	p, err := mailbox.OAuthProviderFor(key, s.Cfg.EmailTenant(s.getenv))
+	if err != nil {
+		v.Status = err.Error()
+		return v
+	}
+	_, _, problems, _ := mailbox.ResolveOAuth(addr, srv, p)
+	switch {
+	case len(problems) > 0:
+		v.Status = problems[0]
+	case s.Cfg.EmailClientID(s.getenv) == "":
+		v.Status = "signs in with " + p.Label + ", which needs a client ID: set email.client_id (see the README)"
+	case p.NeedsSecret && s.Cfg.EmailClientSecret(s.getenv) == "":
+		v.Status = "signs in with " + p.Label + ", whose client has a secret: set email.client_secret_env (see the README)"
+	default:
+		v.Available = true
+		v.Status = "reads " + addr + ", signing in with " + p.Label + ". Sign in or out with `tal email login` where Talaria runs"
 	}
 	return v
 }
@@ -1382,7 +1411,19 @@ func (s *Server) saveEmail(w http.ResponseWriter, in *emailUpdate) {
 	}
 	restart := false
 	addr, user, pw, srv := mailbox.Merge(e.Address, e.User, e.Password, e.PasswordEnv, e.Server, s.Getenv)
-	_, _, _, problems, configured := mailbox.Resolve(addr, pw, srv)
+	var problems []string
+	var configured bool
+	if key := s.Cfg.EmailAuth(s.getenv); key != "" { // OAuth: there is no password to ask for
+		p, perr := mailbox.OAuthProviderFor(key, s.Cfg.EmailTenant(s.getenv))
+		if perr != nil {
+			problems, configured = []string{perr.Error()}, true
+		} else {
+			_, srv, problems, configured = mailbox.ResolveOAuth(addr, srv, p)
+			pw = ""
+		}
+	} else {
+		_, _, _, problems, configured = mailbox.Resolve(addr, pw, srv)
+	}
 	if s.Mailbox != nil {
 		if configured && len(problems) == 0 {
 			s.Mailbox.Set(addr, user, pw, srv)

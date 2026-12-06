@@ -910,8 +910,8 @@ not even mark a message as read. Sending is separate, always asks first, and is 
      (Gmail settings, Forwarding and POP/IMAP).
    - **iCloud:** appleid.apple.com, Sign-In and Security, App-Specific Passwords.
    - **Fastmail, Yahoo, Zoho:** the account's security settings have an app passwords page.
-   - **Outlook.com and Microsoft 365:** Microsoft has mostly turned off password sign-in for IMAP, so this usually will not work and the
-     account needs OAuth, which Talaria does not do yet.
+   - **Outlook.com and Microsoft 365:** Microsoft has mostly turned off password sign-in for IMAP, so this usually will not work.
+     Sign in with OAuth instead, described below. (So can Gmail, if you would rather not use an app password.)
 2. Give it to Talaria. On a server, as environment variables (the server is found from the address for common providers; for anything
    else add `TALARIA_EMAIL_SERVER`, and `TALARIA_EMAIL_USER` if you sign in with something other than the address):
    ```
@@ -920,6 +920,49 @@ not even mark a message as read. Sending is separate, always asks first, and is 
    ```
 3. Check it without any model: `tal email` lists the last three days, `tal email 14 unread` the unread mail of two weeks, `tal email read 123`
    reads one message, `tal email folders` lists the folders. `tal doctor` says what it found (it does not connect).
+
+### Signing in with Google or Microsoft (OAuth)
+
+Instead of an app password, a Gmail, Outlook.com or Microsoft 365 mailbox can sign in the way a mail app does: you approve Talaria in your
+browser, and it keeps a token that renews itself (XOAUTH2 over the same IMAP and SMTP connections). Talaria has no client ID of its own to
+share, so you register it once with the provider, which takes a few minutes and costs nothing.
+
+1. **Register Talaria with the provider.**
+   - **Google:** in [console.cloud.google.com](https://console.cloud.google.com) make a project, set up the *OAuth consent screen* (user type
+     External, add yourself as a test user), then *Credentials → Create credentials → OAuth client ID* of type **Desktop app**. Copy the client
+     ID and the client secret. While the consent screen is in *Testing*, Google ends the sign-in after seven days; to keep it, publish the
+     app (it stays "unverified", which only matters to other people, and works for you).
+   - **Microsoft:** at [entra.microsoft.com](https://entra.microsoft.com), *App registrations → New registration*. Pick the account types you
+     need (include personal accounts for Outlook.com), and add a redirect address of platform **Mobile and desktop applications**,
+     `http://localhost` (any port is accepted). Under *Authentication* turn **Allow public client flows** on. Under *API permissions* add the
+     delegated permissions `IMAP.AccessAsUser.All` and `SMTP.Send` (Office 365 Exchange Online). Copy the Application (client) ID: a public
+     client has no secret. In a company tenant the administrator must also allow IMAP and SMTP AUTH for the mailbox.
+2. **Tell Talaria**, and make the vault the token will be kept in (once, with a passphrase of your own):
+   ```
+   TALARIA_EMAIL=you@gmail.com
+   TALARIA_EMAIL_AUTH=google                 # or microsoft
+   TALARIA_EMAIL_CLIENT_ID=1234-abcd.apps.googleusercontent.com
+   TALARIA_EMAIL_CLIENT_SECRET=...           # Google only
+   TALARIA_EMAIL_TENANT=                     # Microsoft only: common (the default), organizations, consumers, a domain or a tenant ID
+   ```
+   These are also `email.auth`, `email.client_id`, `email.client_secret` (or `client_secret_env`) and `email.tenant` in the config file.
+   Then `tal vault init`.
+3. **Sign in:** `tal email login`. It opens your browser; approve, and it prints "signed in" and lists the mailbox's folders to prove the
+   token works. On a server with no browser, run `tal email login -no-browser`, open the address it prints on any machine, and paste back
+   the address the browser ends on if it cannot reach the server. `tal email logout` tells the provider to forget the sign-in and removes it.
+   `tal doctor` says whether the mailbox is signed in.
+
+- **Where the token lives.** In the vault, encrypted, with the passphrase from `TALARIA_VAULT_PASSPHRASE` or its key file, like an MCP
+  server's sign-in. It is never in the environment, the config file, a log or what the model sees, and the client secret is kept from the
+  agent's shell and scrubbed from output like the app password. A running Talaria picks up a new sign-in without a restart.
+- **It renews itself.** An access token lasts about an hour; Talaria renews it a minute before it ends, and once more if the mail server
+  turns one down. If the provider has ended the sign-in (you removed Talaria in your account, or Google's testing period ran out), the
+  error says to run `tal email login` again.
+- **Same safety.** Sending still asks first, reading still cannot delete or mark anything, and the connection is always encrypted:
+  Gmail on port 465, Microsoft on 587, upgraded with STARTTLS, and nothing is sent, not even the token, if the server will not encrypt.
+  An address that is neither Gmail nor Microsoft's can set `email.server`, but only a server that offers XOAUTH2 will do.
+- **Not tested against the real services.** The sign-in and the mail connections are tested against stand-ins for Google and Microsoft,
+  not against live accounts, so a setting on their side (a consent screen, an administrator's switch) may need adjusting.
 
 The agent gets three reading tools: `email_list` (by days back, unread, sender, words in the message, folder; newest first, with an id for each),
 `email_read` (one message by id: who from and to, the subject, the text cut to a sensible length, and the *names* of attachments) and

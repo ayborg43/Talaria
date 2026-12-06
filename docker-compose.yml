@@ -54,6 +54,11 @@ services:
       TALARIA_EMAIL_PASSWORD: ${TALARIA_EMAIL_PASSWORD:-}
       TALARIA_EMAIL_SERVER: ${TALARIA_EMAIL_SERVER:-}
       TALARIA_EMAIL_USER: ${TALARIA_EMAIL_USER:-}
+      # Optional: sign in to Gmail or Microsoft with OAuth instead of an app password (then `tal email login` once; the token is kept in the vault).
+      TALARIA_EMAIL_AUTH: ${TALARIA_EMAIL_AUTH:-}
+      TALARIA_EMAIL_CLIENT_ID: ${TALARIA_EMAIL_CLIENT_ID:-}
+      TALARIA_EMAIL_CLIENT_SECRET: ${TALARIA_EMAIL_CLIENT_SECRET:-}
+      TALARIA_EMAIL_TENANT: ${TALARIA_EMAIL_TENANT:-}
       # Optional: the web app (an installable page for your phone). A password, and the https address you give it.
       TALARIA_WEB_PASSWORD: ${TALARIA_WEB_PASSWORD:-}
       TALARIA_WEB_PUBLIC_URL: ${TALARIA_WEB_PUBLIC_URL:-}

@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"talaria/internal/config"
 )
 
 // A service that calls the web address itself (WhatsApp's webhook) is served with no web sign-in, and only at the
@@ -90,5 +92,47 @@ func TestSettingsShowSlackAndWhatsAppWithoutTheirSecrets(t *testing.T) {
 	}
 	if r.srv.Cfg.Slack.Token != "xoxb-secret-value" {
 		t.Error("the refused save changed the token")
+	}
+}
+
+func TestSettingsShowAMailboxThatSignsInWithOAuth(t *testing.T) {
+	r := fallbackRig(t)
+	r.srv.Cfg.Email = config.Email{Auth: "google", Address: "me@gmail.com"}
+	read := func() settingsEmail {
+		_, b := r.do("GET", "/api/settings", nil)
+		var v struct{ Email settingsEmail }
+		if err := json.Unmarshal(b, &v); err != nil {
+			t.Fatal(err)
+		}
+		return v.Email
+	}
+	// Without a client ID it says what is missing, not "no app password".
+	if e := read(); e.Auth != "google" || e.Available || !strings.Contains(e.Status, "client ID") || strings.Contains(e.Status, "password") {
+		t.Errorf("%+v", e)
+	}
+	r.srv.Cfg.Email.ClientID = "id"
+	if e := read(); e.Available || !strings.Contains(e.Status, "secret") {
+		t.Errorf("%+v", e)
+	}
+	r.srv.Cfg.Email.ClientSecret = "s"
+	e := read()
+	if !e.Available || !e.Configured || e.HasPassword || !strings.Contains(e.Status, "tal email login") {
+		t.Errorf("%+v", e)
+	}
+	_, b := r.do("GET", "/api/settings", nil)
+	if strings.Contains(string(b), `"s"`) && strings.Contains(string(b), "client_secret") {
+		t.Error("the client secret reached the settings page")
+	}
+	// Saving the address needs no password.
+	if resp, body := r.do("POST", "/api/settings", map[string]any{"email": map[string]any{"address": "other@gmail.com"}}); resp.StatusCode != 200 {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	if r.srv.Cfg.Email.Address != "other@gmail.com" || r.srv.Cfg.Email.Auth != "google" || r.srv.Cfg.Email.ClientID != "id" {
+		t.Errorf("saved: %+v", r.srv.Cfg.Email)
+	}
+	// A provider that is not one is said so.
+	r.srv.Cfg.Email.Auth = "yahoo"
+	if e := read(); e.Available || !strings.Contains(e.Status, `"google" or "microsoft"`) {
+		t.Errorf("%+v", e)
 	}
 }

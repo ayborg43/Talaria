@@ -298,7 +298,6 @@ func TestTheMailboxReadsWithARenewedToken(t *testing.T) {
 		t.Errorf("the renewed tokens were not kept: %+v", c.OAuth)
 	}
 	srv.mu.Lock()
-	defer srv.mu.Unlock()
 	for _, line := range srv.cmds {
 		if strings.Contains(line, " LOGIN") {
 			t.Errorf("a password sign-in was tried: %s", line)
@@ -307,6 +306,7 @@ func TestTheMailboxReadsWithARenewedToken(t *testing.T) {
 			t.Errorf("the token went over the wire unencoded: %s", line)
 		}
 	}
+	srv.mu.Unlock()
 
 	// Not signed in at all: the error says how.
 	cfg2, env2 := googleCfg()
