@@ -310,6 +310,20 @@ Changes the agent makes show up from the next session. Each note carries the day
 and the conversation that learned it, and the prompt says how long ago that was, so a newer note
 visibly outranks an older one.
 
+**A note about you has to rest on something you said.** Notes go into every later prompt, unattended
+jobs included, so a note planted by a web page, an email or a service's reply would steer the agent
+for good. The `memory` tool therefore takes a `quote`: a phrase copied exactly from one of *your own*
+messages. For a note about you (`USER.md`) it is required, and Talaria checks it in code against what you
+typed (case, accents, spacing and curly quotes are ignored; nothing else), refusing one that is reworded,
+invented, shorter than a few words, or taken from anything but your words. The quote (up to 400 characters)
+is kept in `changes.jsonl` and shown under the change in Settings → Recently learned, not in the capped
+file. The agent's own notes (`MEMORY.md`) may go without a quote and are then marked *unconfirmed* in the
+prompt, so the agent treats them as likely, not certain; replacing one with a quoted version confirms it.
+A scheduled job or a watch has no words of yours to quote, so it cannot write about you at all (it can still
+keep its own unconfirmed notes), and the "user" messages of those runs never count as yours. The review pass
+below follows the same rule. This is a check on where a note comes from, not on whether it is worded
+faithfully, and it does not stop you from pasting something misleading yourself.
+
 **Learning does not depend on the agent remembering to write.** The web server runs a review pass
 on its own clock (every 20 hours at most, over the last 7 days when it has never run): a cheap
 model reads the conversations since the last pass and edits the two files — adding what will

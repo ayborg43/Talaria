@@ -350,6 +350,14 @@ func (o AgentOptions) owner() string {
 	return fmt.Sprintf("%s:%d", o.gatewayOrDefault(), o.ChatID)
 }
 
+// personTyping says whether the "user" messages of this conversation are a person's own words. They are
+// for the command line and a chat; they are not for a scheduled job or a watch, where they are a saved
+// prompt and whatever a service returned. Only a person's words can be what a note about them rests on.
+func (o AgentOptions) personTyping() bool {
+	org := o.origin()
+	return org == "cli" || org == "chat"
+}
+
 func (o AgentOptions) origin() string {
 	switch {
 	case o.Origin != "":
@@ -470,7 +478,7 @@ func (rt *Runtime) NewAgent(o AgentOptions) *agent.Agent {
 		sessions = nil
 	}
 	if sessions != nil {
-		id, err := sessions.StartFor(o.owner())
+		id, err := sessions.StartAs(o.owner(), o.personTyping())
 		if err != nil {
 			rt.log.Warn("session history disabled for this conversation", "err", err)
 			sessions = nil

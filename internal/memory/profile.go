@@ -100,7 +100,7 @@ func (n *Notes) EditAt(t Target, index int, old, text string) error {
 		if err := n.save(t, append(entries[:index], entries[index+1:]...)); err != nil {
 			return err
 		}
-		n.record(t, "remove", before, "", "you")
+		n.record(t, "remove", before, "", "you", "")
 		return nil
 	}
 	before := entries[index].Text
@@ -109,7 +109,7 @@ func (n *Notes) EditAt(t Target, index int, old, text string) error {
 		return err
 	}
 	if before != text {
-		n.record(t, "change", before, text, "you")
+		n.record(t, "change", before, text, "you", "")
 	}
 	return nil
 }

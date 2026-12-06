@@ -100,7 +100,10 @@ func (r *memoryReviewer) Run(ctx context.Context, force bool) (memory.Consolidat
 	// The reviewer's only tool is the notes themselves: it cannot run a command,
 	// read a file, or start anything, so the worst a confused pass can do is
 	// write a bad note — which the person sees and can undo.
-	memory.RegisterTools(reg, notes, nil, "consolidation", "")
+	// A note about the person must quote what they typed in these conversations: the "user" lines of a job or
+	// a watch are prompts and what a service returned, so they are not read as the person's words.
+	said := func() []string { m, _ := sessions.PersonSaidSince(since); return m }
+	memory.RegisterTools(reg, notes, nil, "consolidation", "", said)
 	a := &agent.Agent{
 		Provider: be.Provider,
 		Model:    be.Model,

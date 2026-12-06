@@ -44,7 +44,7 @@ func TestEditAtChangesOnlyTheEntryItWasShown(t *testing.T) {
 	}
 	entries, used, limit, err := n.Entries(User)
 	if err != nil || len(entries) != 2 || entries[0].Text != "likes green tea" || entries[1].Text != "likes tea with milk" || used == 0 || limit != 1375 {
-		t.Fatalf("entries %q used %d limit %d err %v", entries, used, limit, err)
+		t.Fatalf("entries %+v used %d limit %d err %v", entries, used, limit, err)
 	}
 }
 

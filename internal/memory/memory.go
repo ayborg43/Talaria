@@ -29,12 +29,18 @@ type Entry struct {
 	Date   string
 	Source string
 	Text   string
+	// Unconfirmed marks a note that rests on no quote from the person (the agent's own inference), so the
+	// prompt says it is likely rather than certain. A note with a quote, or one the person wrote, is confirmed.
+	Unconfirmed bool
 }
 
 // Line renders the entry as it is kept in the file: the date, then the source
 // in a "^"-marked word, then the note. A note written by hand may have neither.
 func (e Entry) Line() string {
-	text := oneLine(e.Text)
+	text := strings.TrimPrefix(oneLine(e.Text), unconfirmedMark)
+	if e.Unconfirmed {
+		text = unconfirmedMark + text
+	}
 	src := sourceWord(e.Source)
 	switch {
 	case e.Date != "" && src != "":
@@ -46,6 +52,9 @@ func (e Entry) Line() string {
 	}
 	return text
 }
+
+// unconfirmedMark leads the text of a note that rests on no quote, in the file.
+const unconfirmedMark = "~ "
 
 // Age says how old the note is in words a person reads at a glance ("3 weeks
 // ago"), and "" when it carries no date.
@@ -125,6 +134,14 @@ func ageWords(date string) string {
 // optional "^source" word, then the note itself. A line with neither is a
 // hand-written note.
 func parseLine(line string) Entry {
+	e := parseBase(line)
+	if rest, ok := strings.CutPrefix(e.Text, unconfirmedMark); ok {
+		e.Unconfirmed, e.Text = true, strings.TrimSpace(rest)
+	}
+	return e
+}
+
+func parseBase(line string) Entry {
 	line = strings.TrimSpace(line)
 	if len(line) >= 11 && line[4] == '-' && line[7] == '-' && line[10] == ' ' {
 		if _, err := time.Parse("2006-01-02", line[:10]); err == nil {
@@ -191,15 +208,31 @@ func (n *Notes) save(t Target, entries []Entry) error {
 	return os.WriteFile(n.logPath(t), []byte(text), 0o600)
 }
 
-func (n *Notes) record(t Target, action, before, text, source string) {
+func (n *Notes) record(t Target, action, before, text, source, quote string) {
 	if n.Log == nil {
 		return
 	}
-	n.Log.Record(Change{At: time.Now(), Target: string(t), Action: action, Before: before, Text: text, Source: source})
+	n.Log.Record(Change{At: time.Now(), Target: string(t), Action: action, Before: before, Text: text, Source: source, Quote: quote})
 }
 
+// evidence is what a note rests on. A quote is a phrase checked to be in the person's own words (kept in the
+// record of changes, not in the capped file). A note the person wrote, or one with a quote, is confirmed;
+// any other is saved but marked unconfirmed.
+type evidence struct {
+	quote     string
+	confirmed bool
+}
+
+// handWritten is the evidence of an edit the person made, or that predates the rule: confirmed, no quote.
+var handWritten = evidence{confirmed: true}
+
+func (ev evidence) unconfirmed() bool { return !ev.confirmed }
+func (ev evidence) shown() string     { return ev.quote }
+
 // Add appends a dated note; an exact duplicate is a no-op.
-func (n *Notes) Add(t Target, text, source string) error {
+func (n *Notes) Add(t Target, text, source string) error { return n.add(t, text, source, handWritten) }
+
+func (n *Notes) add(t Target, text, source string, ev evidence) error {
 	if err := checkTarget(t); err != nil {
 		return err
 	}
@@ -216,10 +249,10 @@ func (n *Notes) Add(t Target, text, source string) error {
 			return nil
 		}
 	}
-	if err := n.save(t, append(entries, Entry{Date: today(), Source: source, Text: text})); err != nil {
+	if err := n.save(t, append(entries, Entry{Date: today(), Source: source, Text: text, Unconfirmed: ev.unconfirmed()})); err != nil {
 		return err
 	}
-	n.record(t, "add", "", text, source)
+	n.record(t, "add", "", text, source, ev.shown())
 	return nil
 }
 
@@ -245,17 +278,17 @@ func find(entries []Entry, substr string) (int, error) {
 
 // Replace swaps the one entry containing old for text, and restamps it today.
 func (n *Notes) Replace(t Target, old, text, source string) error {
-	return n.rewrite(t, old, text, source, "change")
+	return n.rewrite(t, old, text, source, "change", handWritten)
 }
 
 // Supersede is a Replace that says the older note is no longer true, rather
 // than merely corrected: consolidation uses it when a later conversation
 // contradicts an earlier one. The trail keeps what it said, so it can be undone.
 func (n *Notes) Supersede(t Target, old, text, source string) error {
-	return n.rewrite(t, old, text, source, "supersede")
+	return n.rewrite(t, old, text, source, "supersede", handWritten)
 }
 
-func (n *Notes) rewrite(t Target, old, text, source, action string) error {
+func (n *Notes) rewrite(t Target, old, text, source, action string, ev evidence) error {
 	if err := checkTarget(t); err != nil {
 		return err
 	}
@@ -272,11 +305,11 @@ func (n *Notes) rewrite(t Target, old, text, source, action string) error {
 		return err
 	}
 	before := entries[i].Text
-	entries[i] = Entry{Date: today(), Source: source, Text: text}
+	entries[i] = Entry{Date: today(), Source: source, Text: text, Unconfirmed: ev.unconfirmed()}
 	if err := n.save(t, entries); err != nil {
 		return err
 	}
-	n.record(t, action, before, text, source)
+	n.record(t, action, before, text, source, ev.shown())
 	return nil
 }
 
@@ -297,7 +330,7 @@ func (n *Notes) Remove(t Target, old, source string) error {
 	if err := n.save(t, append(entries[:i], entries[i+1:]...)); err != nil {
 		return err
 	}
-	n.record(t, "remove", before, "", source)
+	n.record(t, "remove", before, "", source, "")
 	return nil
 }
 
@@ -325,8 +358,15 @@ func (n *Notes) Prompt() string {
 			b.WriteString("(empty)\n")
 		}
 		for _, e := range entries {
+			var notes []string
 			if age := e.Age(); age != "" {
-				fmt.Fprintf(&b, "- %s (learned %s)\n", e.Text, age)
+				notes = append(notes, "learned "+age)
+			}
+			if e.Unconfirmed {
+				notes = append(notes, "unconfirmed: the person never said this, treat it as likely, not certain")
+			}
+			if len(notes) > 0 {
+				fmt.Fprintf(&b, "- %s (%s)\n", e.Text, strings.Join(notes, "; "))
 			} else {
 				fmt.Fprintf(&b, "- %s\n", e.Text)
 			}
@@ -373,7 +413,7 @@ func (n *Notes) Undo(id string) error {
 		if err := n.save(t, entries); err != nil {
 			return err
 		}
-		n.record(t, "undo", c.Text, c.Before, "you")
+		n.record(t, "undo", c.Text, c.Before, "you", "")
 	case "remove":
 		entries, err := n.load(t)
 		if err != nil {
@@ -385,7 +425,7 @@ func (n *Notes) Undo(id string) error {
 		if err := n.save(t, append(entries, Entry{Date: today(), Source: "you", Text: c.Before})); err != nil {
 			return err
 		}
-		n.record(t, "undo", "", c.Before, "you")
+		n.record(t, "undo", "", c.Before, "you", "")
 	default:
 		return errors.New("that change cannot be undone")
 	}

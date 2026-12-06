@@ -20,9 +20,10 @@ func TestMemoryAndSearchTools(t *testing.T) {
 	prev, _ := sessions.Start()
 	sessions.Add(prev, "user", "remember the quokka migration plan")
 	cur, _ := sessions.Start()
+	sessions.Add(cur, "user", "I like terse answers, please")
 
 	reg := tool.NewRegistry()
-	RegisterTools(reg, notes, sessions, cur, "")
+	RegisterTools(reg, notes, sessions, cur, "", func() []string { m, _ := sessions.PersonSaid(""); return m })
 	run := func(name, args string) (string, error) {
 		tl, ok := reg.Get(name)
 		if !ok {
@@ -31,7 +32,7 @@ func TestMemoryAndSearchTools(t *testing.T) {
 		return tl.Run(context.Background(), json.RawMessage(args))
 	}
 
-	out, err := run("memory", `{"action":"add","target":"user","content":"likes terse answers"}`)
+	out, err := run("memory", `{"action":"add","target":"user","content":"likes terse answers","quote":"like terse answers"}`)
 	if err != nil || !strings.Contains(out, "ok") {
 		t.Fatalf("memory add: %q %v", out, err)
 	}
@@ -53,7 +54,7 @@ func TestMemoryAndSearchTools(t *testing.T) {
 
 func TestSessionSearchToolOmittedWithoutDB(t *testing.T) {
 	reg := tool.NewRegistry()
-	RegisterTools(reg, &Notes{Dir: t.TempDir()}, nil, "", "")
+	RegisterTools(reg, &Notes{Dir: t.TempDir()}, nil, "", "", nil)
 	if _, ok := reg.Get("session_search"); ok {
 		t.Fatal("session_search should not register without a database")
 	}

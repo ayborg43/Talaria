@@ -68,6 +68,15 @@ func OpenSessions(path string) (*Sessions, error) {
 			return nil, err
 		}
 	}
+	// Whether a person was typing in a session, or a scheduled job, watch or webhook was: what a note may be
+	// resting on is the first kind only, because the "user" messages of the second are prompts and whatever
+	// a service returned. Sessions from before this was recorded count as typed, as they did until now.
+	if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('sessions') WHERE name = 'person'`).Scan(&has); err == nil && has == 0 {
+		if _, err := db.Exec(`ALTER TABLE sessions ADD COLUMN person INTEGER NOT NULL DEFAULT 1`); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
 	return &Sessions{db: db}, nil
 }
 
@@ -77,16 +86,58 @@ func (s *Sessions) Close() error { return s.db.Close() }
 func (s *Sessions) Start() (string, error) { return s.StartFor("") }
 
 // StartFor records a new session for an owner, such as "discord:123": only a search made for
-// that owner (or one made for no owner, which is the local command line) will find it.
-func (s *Sessions) StartFor(owner string) (string, error) {
+// that owner (or one made for no owner, which is the local command line) will find it. A person is typing in it.
+func (s *Sessions) StartFor(owner string) (string, error) { return s.StartAs(owner, true) }
+
+// StartAs is StartFor that says whether a person is typing in the session (false for a job, a watch or
+// anything else that runs on its own, whose "user" messages are not the person's words).
+func (s *Sessions) StartAs(owner string, person bool) (string, error) {
 	var b [3]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
 	}
 	now := time.Now().UTC()
 	id := now.Format("20060102-150405") + "-" + hex.EncodeToString(b[:])
-	_, err := s.db.Exec(`INSERT INTO sessions(id, started_at, owner) VALUES (?, ?, ?)`, id, now.Unix(), owner)
+	p := 0
+	if person {
+		p = 1
+	}
+	_, err := s.db.Exec(`INSERT INTO sessions(id, started_at, owner, person) VALUES (?, ?, ?, ?)`, id, now.Unix(), owner, p)
 	return id, err
+}
+
+// maxSaid bounds how many of a person's messages are read to check a quote: text only, so a few hundred
+// kilobytes at most, and gone when the check is.
+const maxSaid = 150
+
+// PersonSaid is what the person behind an owner has typed lately, newest first: their messages in
+// conversations they were typing in, never a job's prompt. A note's quote is looked for here.
+func (s *Sessions) PersonSaid(owner string) ([]string, error) {
+	return s.said(`SELECT m.content FROM messages m JOIN sessions s ON s.id = m.session_id
+		WHERE m.role = 'user' AND s.person = 1 AND s.owner = ? ORDER BY m.id DESC LIMIT ?`, owner, maxSaid)
+}
+
+// PersonSaidSince is PersonSaid for every owner since a time, for the review that reads all of them.
+func (s *Sessions) PersonSaidSince(since time.Time) ([]string, error) {
+	return s.said(`SELECT m.content FROM messages m JOIN sessions s ON s.id = m.session_id
+		WHERE m.role = 'user' AND s.person = 1 AND s.started_at >= ? ORDER BY m.id DESC LIMIT ?`, since.Unix(), maxSaid*3)
+}
+
+func (s *Sessions) said(query string, args ...any) ([]string, error) {
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 // Add stores one message. Empty content is ignored.

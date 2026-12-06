@@ -857,8 +857,10 @@ function learnedCard(learned) {
             : c.action === 'undo' ? 'Undid a change'
               : 'Changed: ' + (c.before || '') + ' → ' + (c.text || '');
       const who = (c.target === 'user' ? 'About you' : 'Its notes') + (when ? ' · ' + when : '');
+      const basis = c.quote ? 'You said: “' + c.quote + '”'
+        : (c.action === 'add' || c.action === 'change' || c.action === 'supersede') && c.source && c.source !== 'you' && c.target !== 'user' ? 'Unconfirmed: you never said this' : '';
       body.append(h('div', { class: 'row' },
-        h('span', { class: 'grow' }, h('b', { text: what }), h('span', { class: 's', text: who })),
+        h('span', { class: 'grow' }, h('b', { text: what }), h('span', { class: 's', text: who }), basis ? h('span', { class: 's', text: basis }) : null),
         h('button', { class: 'btn small', type: 'button', text: 'Undo', onclick: async () => {
           try { S.me = await api('/api/profile', { method: 'POST', body: { undo: c.id } }); renderSettings(); toast('Put back.'); } catch (e) { failed(e); }
         } })));

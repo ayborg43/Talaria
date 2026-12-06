@@ -54,7 +54,12 @@ func (rt *Runtime) baseTools(o AgentOptions, sessions *memory.Sessions, sessionI
 			Store: rt.cfg.Choices, Gateway: o.gatewayOrDefault(), ChatID: o.ChatID,
 		})
 	}
-	memory.RegisterTools(tools, rt.notes, sessions, sessionID, o.owner())
+	var said func() []string // nil when no one is typing: the run cannot write notes about the person
+	if sessions != nil && o.personTyping() {
+		owner := o.owner()
+		said = func() []string { m, _ := sessions.PersonSaid(owner); return m }
+	}
+	memory.RegisterTools(tools, rt.notes, sessions, sessionID, o.owner(), said)
 	if o.ChatID != 0 && !o.NoCron {
 		cron.RegisterTools(tools, rt.Cron, o.Gateway, o.ChatID, o.Jobs)
 		if o.Tasks != nil {
