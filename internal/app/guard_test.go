@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"talaria/internal/agent"
 	"talaria/internal/guard"
 	"talaria/internal/idea"
 	"talaria/internal/memory"
@@ -255,5 +256,34 @@ func TestOnlyAJobAllowedToSuggestIsOfferedIdeaAdd(t *testing.T) {
 	rt.NewAgent(AgentOptions{ChatID: 1}).Run(context.Background(), "x")
 	if !offered {
 		t.Fatal("a chat is offered idea_add")
+	}
+}
+
+// A call that ran because the person asked says so in the log, in their own words, and a job's call says it was
+// its saved prompt: the words reach the guard from the conversation as it happens.
+func TestTheLogSaysWhatAskedForACallThatRan(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "note.txt")
+	call := toolCall("write_file", `{"path":"`+target+`","content":"hi"}`)
+	done := provider.Message{Role: provider.RoleAssistant, Content: "ok"}
+	for name, c := range map[string]struct {
+		opts AgentOptions
+		want string
+	}{
+		"a chat":  {AgentOptions{ChatID: 5, Gateway: "telegram"}, "because you asked: “save a note called note.txt”"},
+		"a job":   {AgentOptions{ChatID: 5, Gateway: "telegram", Origin: "job:7", NoCron: true}, "because your scheduled job (job:7) asked: “save a note called note.txt”"},
+		"a watch": {AgentOptions{ChatID: 5, Gateway: "telegram", Origin: "watch:w1", NoCron: true, NoHistory: true}, "because a watch you set up (watch:w1)"},
+	} {
+		rt, _, g := openGuarded(t, replies(call, done), nil)
+		rt.cfg.Ask = agent.AskDestructive // saving a note is not destructive, so it runs without a prompt
+		if _, err := rt.NewAgent(c.opts).Run(context.Background(), "save a note called note.txt"); err != nil {
+			t.Fatal(name, err)
+		}
+		recs, _ := g.Audit.Recent(guard.Filter{Tool: "write_file"}, 5)
+		if len(recs) != 1 || !recs[0].Allowed {
+			t.Fatalf("%s: %+v", name, recs)
+		}
+		if !strings.Contains(guard.Format(recs[0]), c.want) {
+			t.Errorf("%s: want %q in\n%s", name, c.want, guard.Format(recs[0]))
+		}
 	}
 }

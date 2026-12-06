@@ -29,10 +29,13 @@ type Record struct {
 	Allowed bool      `json:"allowed"`
 	Via     string    `json:"via"`
 	Rule    string    `json:"rule,omitempty"`
-	Status  string    `json:"status"`
-	Result  string    `json:"result,omitempty"`
-	Bytes   int       `json:"bytes,omitempty"` // size of the full result
-	Millis  int64     `json:"ms,omitempty"`
+	// Because is what allowed a call that ran, in words: a rule, an "always allow" the person chose, their approval,
+	// or what they asked for. It is kept for calls that change or send something, not for plain reads.
+	Because string `json:"because,omitempty"`
+	Status  string `json:"status"`
+	Result  string `json:"result,omitempty"`
+	Bytes   int    `json:"bytes,omitempty"` // size of the full result
+	Millis  int64  `json:"ms,omitempty"`
 }
 
 // Log is the activity log: one JSON object per line, in a file only its owner
@@ -174,6 +177,9 @@ func Format(r Record) string {
 	line := fmt.Sprintf("%s  %s  %s %s (%s)", r.Time.Local().Format("Jan 2 15:04:05"), place, who, verdict, via)
 	if r.Millis > 0 {
 		line += fmt.Sprintf(" %dms", r.Millis)
+	}
+	if r.Because != "" {
+		line += "\n    because " + r.Because
 	}
 	if a := oneLine(r.Args, 100); a != "" {
 		line += "\n    " + a

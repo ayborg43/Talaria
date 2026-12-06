@@ -30,6 +30,9 @@ type Scope struct {
 
 	sessionMu sync.Mutex
 	session   map[string]bool // tools allowed for this conversation after one approval
+
+	saidMu sync.Mutex
+	said   string // the latest message that started the work: what the person asked, or a job's saved prompt
 }
 
 // For makes the tool.Gate for one conversation.
@@ -101,6 +104,57 @@ func (s *Scope) sessionHas(tool string) bool {
 	return s.session[tool]
 }
 
+// maxBecause is how much of what the person asked is kept beside a call that ran because of it.
+const maxBecause = 160
+
+// Said tells the scope the message that started the work (a person's message, or a job's saved prompt), so a
+// call it allows can say what it was allowed for. A watch's message is whatever a service returned, which is
+// not anyone's request, so it is never kept.
+func (s *Scope) Said(text string) {
+	if strings.HasPrefix(s.origin, "watch:") {
+		return
+	}
+	s.saidMu.Lock()
+	s.said = text
+	s.saidMu.Unlock()
+}
+
+// because says in words what allowed a call that ran. A plain read is not explained: it needs no one's leave.
+func (s *Scope) because(e tool.Entry) string {
+	if !e.Allowed {
+		return ""
+	}
+	switch e.Via {
+	case "rule":
+		return "your rule " + e.Rule
+	case "grant":
+		return "you chose to always allow " + e.Tool + " in this chat"
+	case "session":
+		return "you allowed " + e.Tool + " earlier in this conversation"
+	case "prompt", "approved":
+		return "you approved it"
+	case "outside content":
+		return "you approved it, after it had read content from outside"
+	}
+	if !e.Acts {
+		return ""
+	}
+	s.saidMu.Lock()
+	said := oneLine(s.said, maxBecause)
+	s.saidMu.Unlock()
+	switch {
+	case strings.HasPrefix(s.origin, "watch:"):
+		return "a watch you set up (" + s.origin + ")"
+	case strings.HasPrefix(s.origin, "job:") && said != "":
+		return "your scheduled job (" + s.origin + ") asked: “" + said + "”"
+	case strings.HasPrefix(s.origin, "job:"):
+		return "your scheduled job (" + s.origin + ")"
+	case said != "":
+		return "you asked: “" + said + "”"
+	}
+	return ""
+}
+
 // Scrub implements tool.Gate.
 func (s *Scope) Scrub(text string) string { return s.g.Redact.Scrub(text) }
 
@@ -112,9 +166,10 @@ func (s *Scope) Record(e tool.Entry) {
 	r := Record{
 		Time: time.Now().UTC(), Origin: s.origin, Gateway: s.gateway, Chat: s.chat,
 		Tool: e.Tool, Label: e.Label, Allowed: e.Allowed, Via: e.Via, Rule: e.Rule, Status: e.Status,
-		Args:   clip(s.g.Redact.Scrub(e.Args), maxArgsShown),
-		Result: clip(s.g.Redact.Scrub(e.Result), maxResultKept),
-		Bytes:  len(e.Result), Millis: e.Took.Milliseconds(),
+		Args:    clip(s.g.Redact.Scrub(e.Args), maxArgsShown),
+		Result:  clip(s.g.Redact.Scrub(e.Result), maxResultKept),
+		Because: s.g.Redact.Scrub(s.because(e)), // the words are the person's own, and may hold a secret they pasted
+		Bytes:   len(e.Result), Millis: e.Took.Milliseconds(),
 	}
 	s.g.Audit.Append(r) // a log that cannot be written must not stop the agent
 }

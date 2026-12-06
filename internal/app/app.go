@@ -509,11 +509,15 @@ func (rt *Runtime) NewAgent(o AgentOptions) *agent.Agent {
 		watch.RegisterTools(tools, rt.WatchBinding(o.Gateway, o.ChatID, tools, ag.Call, !o.NoCron))
 	}
 	scrub := func(s string) string { return s }
+	var scopeSaid func(string)
 	if g := rt.cfg.Guard; g != nil {
 		scope := g.For(o.origin(), o.gateway(), o.ChatID)
-		ag.Gate, scrub = scope, scope.Scrub
+		ag.Gate, scrub, scopeSaid = scope, scope.Scrub, scope.Said
 	}
 	ag.OnMessage = func(m provider.Message) {
+		if m.Role == provider.RoleUser && scopeSaid != nil {
+			scopeSaid(m.Content) // what a call allowed from here will say it was allowed for
+		}
 		if sessions != nil && (m.Role == provider.RoleUser || m.Role == provider.RoleAssistant) {
 			sessions.Add(sessionID, string(m.Role), scrub(m.Content)) // history is searchable and long-lived: no secrets in it
 		}

@@ -501,6 +501,7 @@ func (a *Agent) executeAs(ctx context.Context, call provider.ToolCall, approved 
 	if t.LogArgs != nil {
 		entry.Args = t.LogArgs([]byte(call.Arguments))
 	}
+	entry.Acts = acts(t, call.Name, json.RawMessage(call.Arguments))
 	needs := t.NeedsApproval || (t.NeedsApprovalFor != nil && t.NeedsApprovalFor(json.RawMessage(call.Arguments)))
 	if a.ReadOnly && needs {
 		return execResult{text: "error: this conversation is read-only, so " + call.Name + " is not available: say what you found, and what you would do if it were allowed"}

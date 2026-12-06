@@ -36,8 +36,9 @@ type Entry struct {
 	Tool, Args string
 	Label      string // the subagent that made the call, if one did
 	Allowed    bool
-	Via        string // "auto", "rule", "grant", "session", "prompt", or "unknown tool"
+	Via        string // "auto", "rule", "grant", "session", "prompt", "approved", "outside content", or "unknown tool"
 	Rule       string
+	Acts       bool   // the call changes or sends something, by the tool's own account (not a plain read)
 	Status     string // "ok", "error", or "not run"
 	Result     string
 	Took       time.Duration

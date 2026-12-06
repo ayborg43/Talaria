@@ -328,3 +328,28 @@ func TestAHandoffShowsRawArgumentsAsReadableLines(t *testing.T) {
 		}
 	}
 }
+
+// The log's reason for a call needs to know whether it changes something; the agent says so on the entry,
+// and only for the calls that do.
+func TestEntryTellsWhetherTheCallActs(t *testing.T) {
+	reg := tool.NewRegistry()
+	ran := func(context.Context, json.RawMessage) (string, error) { return "ok", nil }
+	reg.Register(tool.Tool{Name: "look", Run: ran})
+	reg.Register(tool.Tool{Name: "send", NeedsApproval: true, Run: ran})
+	gate := &fakeGate{}
+	p := &scripted{replies: []provider.Message{
+		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{ID: "1", Name: "look", Arguments: `{}`}, {ID: "2", Name: "send", Arguments: `{}`}}},
+		{Role: provider.RoleAssistant, Content: "done"},
+	}}
+	a := &Agent{Provider: p, Model: "m", Tools: reg, Gate: gate, Approve: func(string, string) bool { return true }}
+	if _, err := a.Run(context.Background(), "go"); err != nil {
+		t.Fatal(err)
+	}
+	acts := map[string]bool{}
+	for _, e := range gate.entries {
+		acts[e.Tool] = e.Acts
+	}
+	if acts["look"] || !acts["send"] {
+		t.Fatalf("Acts = %v", acts)
+	}
+}

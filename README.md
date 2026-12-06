@@ -504,6 +504,15 @@ to `audit.log.1` at 5 MB): when, where from (the command line, a chat, or a sche
 tool, its arguments (cut to 1,000 characters), whether it ran or was refused and *why* (a rule, your choice, or a prompt
 you answered), whether it succeeded, and how long it took. Subagent calls carry the subagent's name.
 
+A call that changes or sends something and ran also says **because** of what, in plain words, so you can check an
+action against your own instructions later: `because you asked: “send Lena the report”` (the message that started the
+work, cut to 160 characters, secrets removed), `because you approved it`, `because you chose to always allow shell in
+this chat`, `because you allowed it earlier in this conversation`, `because your rule shell = allow`, or, for a scheduled
+job, `because your scheduled job (job:7) asked: “…”` (its saved prompt). A watch's message is whatever a service
+returned, so it is never quoted: the line only says `a watch you set up`. A plain read is not explained, since it needs
+no one's leave, and a refused call has no reason to give. The words come from the conversation as it happened and say
+what started the work, not that this exact call was what you meant.
+
 ```bash
 ./tal log              # the last 20 calls
 ./tal log 100          # the last 100
