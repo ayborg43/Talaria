@@ -666,6 +666,7 @@ func runGateway(c *cli) error {
 		srv.Sources.ConsolidateMemory = newMemoryReviewer(c.rt, backends, c.cfg.RoutineProfileName, logf).Run
 		if webSet.AGUIKey != "" {
 			logf("web: AG-UI clients may connect at /api/agui with TALARIA_AGUI_KEY as a bearer token")
+			logf("web: OpenAI-style clients may use /v1 with the same key (chat completions go to the web conversation)")
 		}
 		if gd := c.rt.Guard(); gd != nil {
 			srv.Scrub = gd.For("web", s.name, web.ChatID).Scrub

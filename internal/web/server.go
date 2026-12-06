@@ -257,6 +257,12 @@ type Server struct {
 	voiceMu sync.Mutex
 	voice   voiceLimiter
 
+	// compatGate admits one OpenAI-style request at a time (see compat.go).
+	compatGate sync.Mutex
+
+	speakMu  sync.Mutex
+	speakLim speakLimiter
+
 	receiptMu sync.Mutex
 	cacheMu   sync.Mutex
 	todayAt   time.Time
@@ -317,6 +323,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/voice", s.authed(s.voicePost))
 	mux.HandleFunc("POST /api/voice/test", s.authed(s.voiceTest))
 	mux.HandleFunc("POST /api/transcribe", s.authed(s.transcribe))
+	mux.HandleFunc("GET /api/speak", s.authed(s.speakGet))
+	mux.HandleFunc("POST /api/speak", s.authed(s.speakPost))
+	mux.HandleFunc("POST /api/speak/test", s.authed(s.speakTest))
+	mux.HandleFunc("POST /api/speak/say", s.authed(s.speakSay))
 	mux.HandleFunc("GET /api/recipes", s.authed(s.recipesGet))
 	mux.HandleFunc("POST /api/recipes", s.authed(s.recipesPost))
 	mux.HandleFunc("GET /api/suggestions", s.authed(s.suggestionsGet))
@@ -379,6 +389,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/browser/stream", s.authed(s.browserStream))
 	mux.HandleFunc("POST /api/browser/act", s.authed(s.browserAct))
 	// The AG-UI door checks its own key: a client that is not this page has no session to show.
+	mux.HandleFunc("GET /v1/models", s.compatModels)
+	mux.HandleFunc("POST /v1/chat/completions", s.compatChat)
 	mux.HandleFunc("POST /api/agui", s.agui)
 	mux.HandleFunc("POST /api/agui/approve", s.aguiApprove)
 	mux.HandleFunc("GET /api/push/key", s.authed(s.pushKey))
@@ -429,7 +441,7 @@ func (s *Server) headers(next http.Handler) http.Handler {
 			}
 		}()
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' "+wsSources(r)+"; manifest-src 'self'; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self' "+wsSources(r)+"; manifest-src 'self'; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")

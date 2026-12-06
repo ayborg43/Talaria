@@ -163,10 +163,18 @@ type Agent struct {
 	OnText func(delta string)
 	// OnRestart is told when the model that was streaming gave out and another one starts the answer again.
 	OnRestart func()
+	// CompactAt is how many characters of conversation the model is sent before the older turns are replaced by a
+	// summary (see compress.go). 0 never summarizes.
+	CompactAt int
 
 	messages []provider.Message
-	tainted  int32 // set once an untrusted tool has run; atomic, as parallel tools update it
-	acted    int32 // set once a call that changes or sends something has run; atomic, for the same reason
+	// summary stands for the first summaryN messages after the system prompt, in what the model is sent; the stored
+	// conversation is whole. compactSkipUntil holds off another try after a summary failed.
+	summary          string
+	summaryN         int
+	compactSkipUntil int
+	tainted          int32 // set once an untrusted tool has run; atomic, as parallel tools update it
+	acted            int32 // set once a call that changes or sends something has run; atomic, for the same reason
 	// unsure is the calls of this conversation that ended without a clear answer (see tool.Uncertain). It is made
 	// before the agent is copied for a call the user approved, so the copy and the original share it.
 	unsure *unsureSet
@@ -284,6 +292,7 @@ func (a *Agent) Restore(transcript []provider.Message) {
 		msgs = append(msgs, m)
 	}
 	a.messages = msgs
+	a.resetSummary()
 	if tainted {
 		atomic.StoreInt32(&a.tainted, 1)
 	}
@@ -329,6 +338,7 @@ func (a *Agent) Run(ctx context.Context, input string) (string, error) {
 				a.add(provider.Message{Role: provider.RoleUser, Content: "The user adds, while you are working: " + said})
 			}
 		}
+		a.compact(ctx)
 		began := time.Now()
 		reply, err := a.Provider.Chat(ctx, provider.Request{
 			Model:     a.Model,
@@ -372,7 +382,7 @@ func (a *Agent) Run(ctx context.Context, input string) (string, error) {
 // requestMessages is the conversation as the model should see it: the stored
 // history, with Context added to the system prompt.
 func (a *Agent) requestMessages() []provider.Message {
-	history := a.dropOldImages(a.messages)
+	history := a.dropOldImages(a.withSummary())
 	if a.Context == nil {
 		return history
 	}

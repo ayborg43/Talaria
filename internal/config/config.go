@@ -409,6 +409,24 @@ type Limits struct {
 	// chats carry on. A notice goes out at 80% and at the limit. 0 is no limit.
 	SpendPerDay   float64 `json:"spend_per_day,omitempty"`
 	SpendPerMonth float64 `json:"spend_per_month,omitempty"`
+	// ContextChars is how long a conversation may get, in characters (about four to a token), before its older turns
+	// are replaced by a short summary in what the model is sent. The stored conversation stays whole. Default 120000
+	// (about 30,000 tokens); 8000 or more; negative turns summarizing off.
+	ContextChars int `json:"context_chars,omitempty"`
+}
+
+// MinContextChars is the smallest context_chars the config takes: below it a summary would be larger than what it replaced.
+const MinContextChars = 8000
+
+// Context is the effective size past which older turns are summarized; 0 means never.
+func (l Limits) Context() int {
+	switch {
+	case l.ContextChars < 0:
+		return 0
+	case l.ContextChars == 0:
+		return 120_000
+	}
+	return l.ContextChars
 }
 
 // MaxSpend is the largest spending limit the config takes, in dollars.
@@ -605,6 +623,9 @@ type Config struct {
 	NoAutoFallback bool `json:"no_auto_fallback,omitempty"`
 	// Transcription is the speech-to-text service behind the microphone button in the web app.
 	Transcription Transcription `json:"transcription,omitzero"`
+	// Synthesis is the text-to-speech service that reads replies aloud. Unset, the Read aloud button uses the
+	// browser's own voices.
+	Synthesis Synthesis `json:"synthesis,omitzero"`
 	// RoutineProfile names the profile scheduled prompts (reminders, the morning brief, recipes) run on when they
 	// name none, so routine work uses a cheaper model than the chat does. "default" turns that off: they use the
 	// chat's own. Left unset, a profile marked cheap in best_for is used if there is one.
@@ -710,6 +731,9 @@ func (c *Config) validate(path string) error {
 	}
 	if l := c.Limits; l.SpendPerDay < 0 || l.SpendPerDay > MaxSpend || l.SpendPerMonth < 0 || l.SpendPerMonth > MaxSpend {
 		return fmt.Errorf("%s: limits.spend_per_day and limits.spend_per_month are dollars, 0 (no limit) to %d", path, MaxSpend)
+	}
+	if k := c.Limits.ContextChars; k > 0 && k < MinContextChars {
+		return fmt.Errorf("%s: limits.context_chars is at least %d, or negative to turn summarizing off", path, MinContextChars)
 	}
 	for name, p := range c.Prices {
 		if _, ok := c.Profiles[name]; !ok && name != "default" {
@@ -1503,6 +1527,59 @@ func (t Transcription) Service(getenv func(string) string) (*speech.Service, boo
 		return nil, false
 	}
 	return &speech.Service{Provider: provider, BaseURL: baseURL, Model: model, Key: key, Language: strings.TrimSpace(t.Language), Vocabulary: strings.TrimSpace(t.Vocabulary)}, true
+}
+
+// Synthesis says where replies are turned into speech: any server with an OpenAI-style /audio/speech.
+type Synthesis struct {
+	BaseURL   string `json:"base_url,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Voice     string `json:"voice,omitempty"`
+	APIKey    string `json:"api_key,omitempty"`     // prefer api_key_env: keep secrets out of files
+	APIKeyEnv string `json:"api_key_env,omitempty"` // the variable holding the key
+}
+
+// Configured says whether a speech service has been chosen: an address, a key or a variable was set.
+func (t Synthesis) Configured() bool {
+	return t.BaseURL != "" || t.APIKey != "" || t.APIKeyEnv != ""
+}
+
+// Resolved fills in what was left out: the usual address, model, voice and key variable.
+func (t Synthesis) Resolved(getenv func(string) string) (baseURL, model, voice, key string) {
+	defBase, defModel, defVoice, defEnv := speech.SpeakDefaults()
+	baseURL, model, voice = strings.TrimSpace(t.BaseURL), strings.TrimSpace(t.Model), strings.TrimSpace(t.Voice)
+	if baseURL == "" {
+		baseURL = defBase
+	}
+	if model == "" {
+		model = defModel
+	}
+	if voice == "" {
+		voice = defVoice
+	}
+	key = strings.TrimSpace(t.APIKey)
+	if key == "" && getenv != nil {
+		env := strings.TrimSpace(t.APIKeyEnv)
+		if env == "" && baseURL == defBase {
+			env = defEnv
+		}
+		if env != "" {
+			key = strings.TrimSpace(getenv(env))
+		}
+	}
+	return
+}
+
+// Speaker builds the client from the settings, or says there is none: no service has been chosen, or one that needs a
+// key has none (a server on this machine may not).
+func (t Synthesis) Speaker(getenv func(string) string) (*speech.Speaker, bool) {
+	if !t.Configured() {
+		return nil, false
+	}
+	baseURL, model, voice, key := t.Resolved(getenv)
+	if key == "" && !localAddress(baseURL) {
+		return nil, false
+	}
+	return &speech.Speaker{BaseURL: baseURL, Model: model, Voice: voice, Key: key}, true
 }
 
 // localAddress says an address is on this machine, where a speech server may run with no key.

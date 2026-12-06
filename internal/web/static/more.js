@@ -2246,6 +2246,7 @@ const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 function voiceServer() { return !!(S.voice && S.voice.available && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder && (window.AudioContext || window.webkitAudioContext)); }
 async function loadVoice() {
   try { S.voice = await api('/api/voice'); } catch (e) { if (e instanceof AuthError) return; }
+  try { S.speak = await api('/api/speak'); } catch (e) { if (e instanceof AuthError) return; }
   initMic();
 }
 function initMic() {
@@ -2400,7 +2401,173 @@ function paneVoice() {
       } }),
       v.available || v.base_url ? h('button', { class: 'btn', type: 'button', text: 'Turn off', onclick: () => saveVoice({ disconnect: true }, 'Voice notes are off.') }) : null),
     h('div', { id: 'voice-result', class: 'recipe-note', hidden: '' }))];
-  return out;
+  return [...out, paneSpeak()];
+}
+
+// ---------- reading a reply aloud ----------
+// The speaker button under a reply reads it. With a speech service set up in Settings, Voice, the server makes the speech
+// a piece at a time (a short first piece so sound starts quickly, the next one fetched while this one plays) and the page
+// plays it. Without one the browser's own voices are used, the best one it has for your language, and nothing leaves the
+// phone. Only one reply is read at a time; tapping the button again stops it. Nothing is kept: the sound is played from
+// memory and let go.
+const READ = { id: null, gen: 0, audio: null, url: '', btn: null, state: 'idle' };
+function readMark(state) {
+  READ.state = state;
+  const b = READ.btn; if (!b) return;
+  b.classList.toggle('loading', state === 'loading');
+  b.classList.toggle('on', state !== 'idle');
+  b.setAttribute('aria-pressed', state === 'idle' ? 'false' : 'true');
+  b.setAttribute('aria-label', state === 'idle' ? 'Read this reply aloud' : 'Stop reading');
+  b.replaceChildren(icon(state === 'idle' ? 'speaker' : state === 'loading' ? 'spin' : 'stop'), h('span', { text: state === 'idle' ? 'Read' : state === 'loading' ? 'Loading' : 'Stop' }));
+}
+function readStop() {
+  READ.gen++;
+  if (READ.audio) { READ.audio.pause(); READ.audio.removeAttribute('src'); }
+  if (READ.url) { URL.revokeObjectURL(READ.url); READ.url = ''; }
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  readMark('idle');
+  READ.id = null; READ.btn = null;
+}
+function readButton(m) {
+  const can = (S.speak && S.speak.available) || window.speechSynthesis;
+  if (!can || !m.text) return document.createComment('');
+  const b = h('button', { class: 'thumb read', type: 'button' });
+  b.append(icon('speaker'), h('span', { text: 'Read' }));
+  b.setAttribute('aria-label', 'Read this reply aloud'); b.setAttribute('aria-pressed', 'false');
+  if (READ.id === m.id) { READ.btn = b; setTimeout(() => readMark(READ.state), 0); }
+  b.addEventListener('click', () => {
+    if (READ.id === m.id) { readStop(); return; }
+    readStop();
+    READ.id = m.id; READ.btn = b;
+    const gen = READ.gen;
+    readMark('loading');
+    const done = (err) => { if (gen !== READ.gen) return; if (err && !(err instanceof AuthError)) toast(err.message || 'It could not be read aloud.'); readStop(); };
+    if (S.speak && S.speak.available) {
+      READ.audio = READ.audio || new Audio(); // made here, in the tap, so the browser lets the later pieces play
+      readServer(m.text, gen).then(() => done(), done);
+    } else readBrowser(m.text, gen, done);
+  });
+  return b;
+}
+async function speakPiece(text, part) {
+  let r;
+  try { r = await fetch('/api/speak/say', { method: 'POST', credentials: 'same-origin', headers: { 'X-Talaria': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ text, part }) }); }
+  catch { throw new Error('You appear to be offline.'); }
+  if (r.status === 401) { showLogin(); throw new AuthError(); }
+  if (!r.ok) { let msg = 'It could not be read aloud.'; try { msg = (await r.json()).error || msg; } catch { /* generic */ } throw new Error(msg); }
+  return { blob: await r.blob(), parts: Number(r.headers.get('X-Parts')) || 1 };
+}
+function playBlob(blob, gen) {
+  return new Promise((resolve, reject) => {
+    if (gen !== READ.gen) { resolve(); return; }
+    if (READ.url) URL.revokeObjectURL(READ.url);
+    READ.url = URL.createObjectURL(blob);
+    const a = READ.audio;
+    a.onended = () => resolve();
+    a.onerror = () => reject(new Error('The sound could not be played.'));
+    a.src = READ.url;
+    a.play().then(() => { if (gen === READ.gen) readMark('playing'); }, (e) => reject(new Error(e && e.name === 'NotAllowedError' ? 'Your browser would not play sound: tap the button again.' : 'The sound could not be played.')));
+  });
+}
+async function readServer(text, gen) {
+  let total = 1;
+  let next = speakPiece(text, 0);
+  for (let i = 0; i < total; i++) {
+    next.catch(() => {}); // an error is reported where it is awaited, not as an unhandled one
+    const { blob, parts } = await next;
+    if (gen !== READ.gen) return;
+    total = parts;
+    if (i + 1 < total) next = speakPiece(text, i + 1); // the next piece is made while this one plays
+    await playBlob(blob, gen);
+    if (gen !== READ.gen) return;
+  }
+}
+// plainForSpeech is what the browser's voice is given: the reply without its markup.
+function plainForSpeech(md) {
+  return md.replace(/```[\s\S]*?(```|$)/g, '\nThere is some code here, shown on screen.\n')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, 'a link')
+    .replace(/^\s{0,3}#{1,6}\s+(.*)$/gm, '$1.').replace(/^\s*([-*+]|\d{1,3}[.)])\s+/gm, '').replace(/^\s*>+\s?/gm, '')
+    .replace(/[`*_~|]/g, '').replace(/[ \t]+/g, ' ').trim();
+}
+// bestVoice picks the most natural voice the browser has in your language: the ones that say they are enhanced,
+// natural, neural or premium come first, then the ones that are not a basic built-in robot.
+function bestVoice() {
+  const voices = speechSynthesis.getVoices(); if (!voices.length) return null;
+  const lang = (navigator.language || 'en').toLowerCase();
+  const score = (v) => {
+    const l = v.lang.toLowerCase().replace('_', '-');
+    let n = l === lang ? 40 : l.split('-')[0] === lang.split('-')[0] ? 25 : -100;
+    if (/premium|enhanced|natural|neural|studio|wavenet/i.test(v.name)) n += 30;
+    if (/google|samantha|daniel|karen|moira|serena|ava|zoe/i.test(v.name)) n += 8;
+    if (!v.localService) n += 4;
+    if (/compact|espeak/i.test(v.name)) n -= 20;
+    return n;
+  };
+  return voices.slice().sort((a, b) => score(b) - score(a))[0];
+}
+function readBrowser(md, gen, done) {
+  const text = plainForSpeech(md).slice(0, 6000);
+  const sentences = text.match(/[^.!?\n]+[.!?]*["')\]]*|\n+/g) || [text];
+  const pieces = []; let cur = '';
+  for (const s of sentences) { // pieces of a few sentences: some browsers stop a long utterance part-way
+    if ((cur + s).length > 220 && cur) { pieces.push(cur.trim()); cur = ''; }
+    cur += s + ' ';
+  }
+  if (cur.trim()) pieces.push(cur.trim());
+  if (!pieces.length) { done(new Error('There is nothing to read aloud in that.')); return; }
+  speechSynthesis.cancel();
+  const voice = bestVoice();
+  pieces.forEach((t, i) => {
+    const u = new SpeechSynthesisUtterance(t);
+    if (voice) { u.voice = voice; u.lang = voice.lang; }
+    if (i === 0) u.onstart = () => { if (gen === READ.gen) readMark('playing'); };
+    u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled') done(new Error('The browser could not read it aloud.')); };
+    if (i === pieces.length - 1) u.onend = () => done();
+    speechSynthesis.speak(u);
+  });
+}
+
+// ---------- settings: spoken replies ----------
+async function saveSpeak(body, done) {
+  try { S.speak = await api('/api/speak', { method: 'POST', body }); if (done) toast(done); }
+  catch (e) { failed(e); return false; }
+  renderSettings(); renderChat();
+  return true;
+}
+function paneSpeak() {
+  const v = S.speak;
+  if (!v) return h('div', { class: 'card empty', text: 'Spoken replies are not available here.' });
+  const presets = v.presets || [];
+  const text = (id, label, value, ph, type) => h('div', { class: 'field' }, h('label', { class: 'field-label', for: id, text: label }), h('input', { id, type: type || 'text', value: value || '', placeholder: ph || '', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' }));
+  const status = v.available
+    ? h('div', { class: 'verdict ok' }, icon('check'), 'On: ' + v.model + ', voice ' + v.voice + (v.has_key ? ' · key from ' + v.key_source : ''))
+    : h('div', { class: 'note', text: window.speechSynthesis ? 'Not set up. The Read button under a reply uses your browser’s own voices, which stay on this device.' : 'Not set up, and this browser has no voices of its own, so there is no Read button until you add a service.' });
+  const pick = h('select', { id: 'speak-preset', class: 'rule-select', 'aria-label': 'Speech service' }, h('option', { value: '', text: 'Choose a service…' }), presets.map((p) => h('option', { value: p.id, text: p.label })));
+  const note = h('div', { class: 'field-note', text: '' });
+  const set = (id, val) => { const el = $('#' + id); if (el) el.value = val || ''; };
+  pick.addEventListener('change', () => {
+    const p = presets.find((x) => x.id === pick.value); if (!p) return;
+    set('speak-base', p.base_url); set('speak-model', p.model); set('speak-voice', p.voice); set('speak-keyenv', p.key_env);
+    note.textContent = p.note || '';
+  });
+  const read = () => ({ base_url: $('#speak-base').value.trim(), model: $('#speak-model').value.trim(), voice: $('#speak-voice').value.trim(), api_key: $('#speak-key').value, api_key_env: $('#speak-keyenv').value.trim() });
+  return h('div', { class: 'card' }, h('h2', null, 'Read replies aloud'), status,
+    h('div', { class: 'field-note', text: 'The Read button under a reply speaks it. Talaria stores no audio and no words: the text goes to the service you choose, with your key, a few sentences at a time, and is dropped when it is done. Code is not read out.' }),
+    h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'speak-preset', text: 'Service' }), pick), note,
+    text('speak-base', 'Address', v.base_url, 'https://…'), text('speak-model', 'Model', v.model, 'tts-1'), text('speak-voice', 'Voice', v.voice, 'alloy'),
+    text('speak-key', 'API key', '', v.has_key ? 'saved: leave blank to keep it' : 'paste it here', 'password'),
+    text('speak-keyenv', 'Or the name of a variable that holds it', v.api_key_env, 'OPENAI_API_KEY'),
+    h('div', { class: 'field-note', text: 'Save first, then Test: the test has the service say a few words, which costs a fraction of a cent.' }),
+    h('div', { class: 'btn-row' },
+      h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: () => saveSpeak(read(), 'Saved. It applies to the next reply you read.') }),
+      h('button', { class: 'btn', type: 'button', text: 'Test', onclick: async (e) => {
+        const b = e.currentTarget; b.disabled = true; b.textContent = 'Testing…';
+        try { const r = await api('/api/speak/test', { method: 'POST', body: {} }); toast(r.ok ? 'It works.' : r.detail); const n = $('#speak-result'); n.textContent = r.detail; n.className = 'recipe-note ' + (r.ok ? 'ok' : 'bad'); n.hidden = false; }
+        catch (err) { failed(err); }
+        b.disabled = false; b.textContent = 'Test';
+      } }),
+      v.available || v.base_url ? h('button', { class: 'btn', type: 'button', text: 'Turn off', onclick: () => saveSpeak({ disconnect: true }, 'The service is off. The browser’s own voices are used.') }) : null),
+    h('div', { id: 'speak-result', class: 'recipe-note', hidden: '' }));
 }
 
 // ---------- board: work lined up for the agent, in columns ----------

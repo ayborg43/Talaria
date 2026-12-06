@@ -287,6 +287,7 @@ func (p *Pool) run(ctx context.Context, parent *agent.Agent, background func() s
 		GuardUntrusted: parent.GuardUntrusted,
 		Ask:            parent.Ask,
 		BeforeModel:    parent.BeforeModel, // a subagent spends from the same budget
+		CompactAt:      parent.CompactAt,
 		Label:          label,
 		// Calls that ask go to the user through the parent's approval, labelled so
 		// they can tell which task is asking.

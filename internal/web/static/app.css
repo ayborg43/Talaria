@@ -1059,6 +1059,9 @@ html{caret-color:var(--brass-text);accent-color:var(--brass);scrollbar-color:var
 .reply-meta .thumb:hover{border-color:var(--line)}
 .reply-meta .thumb.on{background:var(--brass-soft);border-color:var(--brass-line)}
 .reply-meta .thumb:disabled{opacity:.5;cursor:default}
+.reply-meta .thumb.read{display:inline-flex;align-items:center;gap:5px}
+.reply-meta .thumb.read svg{width:16px;height:16px}
+.reply-meta .thumb.read.loading svg{animation:spin 1s linear infinite}
 
 /* ---- board ---- */
 .board-add{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}

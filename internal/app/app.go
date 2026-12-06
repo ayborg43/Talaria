@@ -80,6 +80,9 @@ type Config struct {
 	Vault browser.Credentials
 	// ModelCallsPerHour limits requests to the model, across everything this process runs; 0 is no limit.
 	ModelCallsPerHour int
+	// ContextChars is how long a conversation may get, in characters, before its older turns are summarized in what the
+	// model is sent; 0 never summarizes.
+	ContextChars int
 	// SpendGate, if set, is asked before every request to the model and may refuse it: the spending limit, which holds
 	// back background work once it is reached.
 	SpendGate func(context.Context) error
@@ -503,6 +506,7 @@ func (rt *Runtime) NewAgent(o AgentOptions) *agent.Agent {
 		GuardUntrusted: !rt.cfg.TrustOutsideContent,
 		Ask:            rt.cfg.Ask,
 		BeforeModel:    rt.budget.take,
+		CompactAt:      rt.cfg.ContextChars,
 		Activity:       o.Activity,
 	}
 	if o.ChatID != 0 && rt.cfg.Watches != nil { // web_fetch is always there to watch, with or without a connected service

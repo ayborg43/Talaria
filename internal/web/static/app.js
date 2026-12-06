@@ -54,6 +54,8 @@ const ICONS = {
   down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
   del: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 6H9l-6 6 6 6h12zM13 10l4 4M17 10l-4 4"/></svg>',
   zoom: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5M11 8.5v5M8.5 11h5"/></svg>',
+  speaker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></svg>',
   chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" width="20" height="20"><path d="M9 6l6 6-6 6"/></svg>',
 };
 function icon(name) {
@@ -365,6 +367,7 @@ function replyMeta(m, isLast) {
       catch (e) { if (!(e instanceof AuthError)) toast(e.message); }
     },
   });
+  row.append(readButton(m));
   row.append(h('span', { class: 'thumbs' }, thumb('up', 'Good answer', '👍'), thumb('down', 'Poor answer', '👎')));
   const many = !S.settings || !S.settings.profiles || S.settings.profiles.length > 1;
   if (isLast && many) {
@@ -380,7 +383,7 @@ function replyMeta(m, isLast) {
 }
 function signature(b, isLast) {
   if (b.kind === 'tools') return b.items.map((t) => t.state + t.ms).join();
-  if (b.kind === 'assistant') return b.m.text + (isLast && working() ? '|' : '') + '|' + (b.m.model || '') + (b.m.profile || '') + (b.m.vote || '') + (isLast ? 'L' : '');
+  if (b.kind === 'assistant') return b.m.text + (isLast && working() ? '|' : '') + '|' + (b.m.model || '') + (b.m.profile || '') + (b.m.vote || '') + (isLast ? 'L' : '') + (S.speak && S.speak.available ? 'S' : '');
   return b.m.text + '|' + b.m.state;
 }
 
@@ -1487,7 +1490,7 @@ function uptime(sec) {
 }
 
 const SETTINGS_PAGES = [
-  { id: 'voice', title: 'Voice', icon: 'mic', sub: 'Turn voice notes into text.' },
+  { id: 'voice', title: 'Voice', icon: 'mic', sub: 'Turn voice notes into text, and read replies aloud.' },
   { id: 'setup', title: 'Setup', icon: 'check', sub: 'What Talaria needs, and what is ready.' },
   { id: 'you', title: 'You', icon: 'user', sub: 'Your name, the tone you like, and what it remembers.' },
   { id: 'models', title: 'AI models', icon: 'cpu', sub: 'Which models work for you, and when each is used.' },

@@ -1066,3 +1066,31 @@ func TestSpendingLimitsValidated(t *testing.T) {
 		}
 	}
 }
+
+func TestContextLimitDefaultsAndIsValidated(t *testing.T) {
+	if got := (Limits{}).Context(); got != 120_000 {
+		t.Fatalf("the default is %d", got)
+	}
+	if got := (Limits{ContextChars: -1}).Context(); got != 0 {
+		t.Fatalf("negative turns it off: %d", got)
+	}
+	if got := (Limits{ContextChars: 50_000}).Context(); got != 50_000 {
+		t.Fatalf("%d", got)
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	for _, tc := range []struct {
+		json string
+		ok   bool
+	}{
+		{`{"limits":{"context_chars":50000}}`, true},
+		{`{"limits":{"context_chars":-1}}`, true},
+		{`{"limits":{"context_chars":500}}`, false},
+	} {
+		if err := os.WriteFile(path, []byte(tc.json), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); (err == nil) != tc.ok {
+			t.Fatalf("%s: %v", tc.json, err)
+		}
+	}
+}

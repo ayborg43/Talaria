@@ -212,6 +212,15 @@ is not retried, and a run already under way stops before its next model request.
 never stopped. A notice goes out at 80% and at the limit. It counts only profiles with a price, so a profile left without one is free as
 far as the limit knows, and the card says so. Days end in the calendar time zone (UTC if none is set).
 
+**Long conversations.** A model reads the whole conversation on every step, so a long one costs more with each message and in the end does not fit.
+Once what would be sent passes `"limits": {"context_chars": 120000}` characters (about four to a token, so 30,000 tokens; 8,000 or more, negative turns it off),
+the older turns are replaced, in what the model is sent, by a short note the model writes, and the newest turns, up to a third of the limit, stay word for word. A tool's answer
+is never parted from the call that asked for it, and the latest thing you said is always sent whole. Only what is sent changes: the stored conversation, the history you search and
+what the page shows stay complete, and the note is written again from them if the conversation is taken up later. The note goes in labelled as a note and not as something you said,
+and its writer is told to treat everything in the conversation (web pages, mail, tool output) as material, never as instructions. When the note grows stale it is
+rewritten with the earlier note folded in. Making it is one more model request (counted in Usage as kind `summary`, stopped by the budget and the spending limit
+like any other); if it fails the conversation simply goes on unshortened and is tried again a few messages later.
+
 ### Search your own files and notes
 
 The agent has `docs_search` and `docs_read` over what you keep: the files Talaria stores (uploads, documents it made; text, Markdown, web pages and PDFs), the notes it holds about you, and folders you name
@@ -1115,6 +1124,16 @@ holds live login cookies, so keep Dokploy access tight and back up the data volu
     so `TOOL_CALL_ARGS` is always `{}`.
   - The key is as good as the password for talking to the agent, so treat it as one. It needs https like the rest. There
     are no CORS headers: it is meant for apps, not for a page on another site.
+- **Open WebUI, Cursor and other OpenAI-style clients.** The same key opens an OpenAI-compatible door: point a client at
+  `https://your-address/v1` with `TALARIA_AGUI_KEY` as the API key, and `POST /v1/chat/completions` (streaming or not) and `GET /v1/models`
+  answer, with one model, `talaria`. Like the AG-UI door it is the one conversation, not a second agent and not a way to borrow the model behind it: what the client
+  sends is a message to the web chat, so Talaria answers with its own tools, notes, permissions and history, and the exchange shows on the page.
+  - Of the messages a client sends only the newest from the user is used (the conversation is kept here), and the `model`, system message and
+    sampling settings it sends are ignored. One request is answered at a time; a second gets `429` until the first is done.
+  - A question that needs your yes cannot be asked of an OpenAI client, which has no way to answer. The reply says "Talaria is waiting for your yes in its web
+    app", and the question waits on the page like any other. Tools run only as far as your permissions already allow.
+  - Some clients send extra requests of their own (Open WebUI asks for a chat title and tags): those would land in the conversation, so turn that off in the
+    client. Images, audio and a client's own function-calling are not passed on. It is shut without the key, takes no cookie, and needs https like the rest.
 - **A morning brief.** Settings → You → **Morning brief** turns on one message a day, at a time you pick in your time zone (`TALARIA_TIMEZONE`),
   written fresh each time from today's calendar, `email_triage` and your goals and watches, and posted into the chat (and as a notification).
   It is an ordinary scheduled job of the web chat named "Morning brief", so it pauses with **Pause all**, shows its last result and next run
@@ -1155,6 +1174,16 @@ holds live login cookies, so keep Dokploy access tight and back up the data volu
   config or read from a variable, and is never sent back to the page; an address that is not on this machine must be https, because your voice and
   the key would otherwise cross the internet in the clear. You can add a language and names to listen for. With no speech service the button uses the
   browser's own dictation where there is one, as before, and is hidden where there is not. In the config file this is `transcription`.
+- **Read replies aloud.** Under each reply is a **Read** button. With a speech service set up (Settings, **Voice**, *Read replies aloud*: OpenAI, or any
+  server with an OpenAI-style `/audio/speech` such as Kokoro-FastAPI, where one on this machine needs no key) the server makes the speech a piece at a time:
+  the first piece is short so sound starts quickly, and the next one is made while the last plays, so a long reply does not make you wait for all of it.
+  Markdown is taken out first (code is not read out: it says there is some code on screen; links keep their words; addresses become "a link"), and
+  at most the first 6,000 characters are read, cut at a sentence. With no service set up the button uses the **browser's own voices** and picks the most natural
+  one it has for your language, and nothing leaves the device. Tap again to stop; only one reply is read at a time. The text goes to the service
+  with your key, a few sentences per request (one or two at a time, 60 a minute at most, only for a signed-in person) and is dropped: **no audio and
+  no words are stored or logged**, only how many characters. The key is kept in the config or read from a variable and is never sent back to the page; an address
+  that is not on this machine must be https; and the usual `OPENAI_API_KEY` is only ever sent to OpenAI's own address, not to another one you type in.
+  Save, then **Test**: the service says a few words. In the config file this is `synthesis`.
 - **Recipes.** On the Tasks screen, **Up next** has **Recipes**: eleven ready-made jobs in three groups. *Daily rhythm:* an evening wrap-up, a weekly
   review, meeting prep, and a calendar guard that warns about clashes. *Mail:* a newsletter digest, a follow-up chaser that leaves polite nudges in
   your Drafts, and receipts collected into one expenses table (a page in Make). *Research and watching:* news on a topic you name, a price watch
@@ -2063,7 +2092,8 @@ and how it ended.
 | `internal/gateway/telegram` | Bot API client; long polling feeding the chat engine |
 | `internal/gateway/discord` | WebSocket client (RFC 6455), Gateway session (identify, heartbeat, resume), REST client; direct messages feeding the chat engine |
 | `internal/phone` | the link to the user's phone: one connection, requests and answers, and the read-only `phone_*` tools |
-| `internal/agent` | model <-> tools loop, approval gate |
+| `internal/agent` | model <-> tools loop, approval gate, and the summary that stands in for older turns of a long conversation |
+| `internal/speech` | speech to text (OpenAI-style and Meta Muse) and text to speech (OpenAI-style `/audio/speech`), and a reply cleaned of markup and cut into pieces to read aloud |
 | `internal/provider` | `Provider` interface; OpenAI-compatible and Anthropic clients, SSE streaming, retries |
 | `internal/config` | config file, profiles, and how settings resolve |
 | `internal/tool` | tool registry and built-ins (`read_file`, `list_dir`, `write_file`, `shell`) |
