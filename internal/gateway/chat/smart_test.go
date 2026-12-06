@@ -107,7 +107,8 @@ func TestSmartRoutingIsOffUnlessAskedForAndSkippedWhenChosen(t *testing.T) {
 }
 
 func TestHowRepliesWereReceivedCanOverruleTheRule(t *testing.T) {
-	store := &routing.Store{}
+	// Without this the router tries a model it has never used on about one message in sixteen, and "before learning" fails by luck.
+	store := &routing.Store{Roll: func() float64 { return 1 }}
 	e := smartEngine(t, &labeller{}, RouterSettings{Learn: true}, store)
 	d := e.decide(nil, "hi", "")
 	if d.name != "lite" || d.kind != routing.Simple {

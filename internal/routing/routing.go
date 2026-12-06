@@ -128,6 +128,9 @@ type Store struct {
 	Enough float64
 	// Margin is how much better than the usual choice a profile must be. Zero means 0.2.
 	Margin float64
+	// Roll is the chance in [0,1) that decides whether Explore tries something new. Nil means a random one; a test that
+	// is about what was learned, not about trying, sets it to return 1 so exploring never happens by luck.
+	Roll func() float64
 
 	mu     sync.Mutex
 	loaded bool
@@ -228,7 +231,14 @@ func (s *Store) Prefer(kind Kind, candidates []string, usual string) (pick, why 
 // Explore occasionally suggests a candidate that has little evidence yet, so a good profile is not passed over only
 // because it was never tried. It only does so for low-stakes kinds and rarely; the caller decides which kinds those are.
 func (s *Store) Explore(kind Kind, candidates []string, usual string, chance float64) string {
-	if s == nil || len(candidates) < 2 || rand.Float64() >= chance {
+	if s == nil || len(candidates) < 2 {
+		return ""
+	}
+	roll := rand.Float64
+	if s.Roll != nil {
+		roll = s.Roll
+	}
+	if roll() >= chance {
 		return ""
 	}
 	s.mu.Lock()

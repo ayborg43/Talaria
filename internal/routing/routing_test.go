@@ -123,3 +123,18 @@ func TestExploreOnlyTriesProfilesWithLittleEvidence(t *testing.T) {
 		t.Error("explored with no chance")
 	}
 }
+
+func TestExploringFollowsTheRollSoATestCanPinIt(t *testing.T) {
+	s := &Store{Roll: func() float64 { return 0.5 }}
+	if got := s.Explore(Simple, []string{"a", "b"}, "a", 0.06); got != "" {
+		t.Fatalf("a roll above the chance must not explore: %q", got)
+	}
+	s.Roll = func() float64 { return 0.01 }
+	if got := s.Explore(Simple, []string{"a", "b"}, "a", 0.06); got != "b" {
+		t.Fatalf("a roll under the chance must try the model never used: %q", got)
+	}
+	s.Roll = func() float64 { return 1 }
+	if got := s.Explore(Simple, []string{"a", "b"}, "a", 1); got != "" {
+		t.Fatalf("a roll of 1 never explores, even at chance 1: %q", got)
+	}
+}
