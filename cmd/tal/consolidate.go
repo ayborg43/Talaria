@@ -72,22 +72,32 @@ func (r *memoryReviewer) Run(ctx context.Context, force bool) (memory.Consolidat
 	}()
 
 	now := r.now()
+	// The repair needs no model, so it goes first and always: duplicates and stale guesses are let go even when the
+	// history is not read, or there is no model to read it with.
+	letGo := 0
+	if rep, err := notes.Repair(now); err != nil {
+		if r.logf != nil {
+			r.logf("memory: repair: %v", err)
+		}
+	} else {
+		letGo = rep.Total()
+	}
 	since := notes.Reviewed()
 	if since.IsZero() {
 		since = now.Add(-reviewWindow)
 	}
 	if !force && now.Sub(since) < reviewEvery {
-		return memory.Consolidation{Since: since, Until: now}, nil
+		return memory.Consolidation{LetGo: letGo, Since: since, Until: now}, nil
 	}
 	be, err := r.backend()
 	if err != nil {
-		return memory.Consolidation{}, err
+		return memory.Consolidation{LetGo: letGo}, err
 	}
 	conversations, err := sessions.Since(since, reviewSessions, reviewChars)
 	if err != nil {
 		return memory.Consolidation{}, err
 	}
-	res := memory.Consolidation{Sessions: len(conversations), Since: since, Until: now}
+	res := memory.Consolidation{Sessions: len(conversations), LetGo: letGo, Since: since, Until: now}
 	if len(conversations) == 0 {
 		if err := notes.MarkReviewed(now); err != nil {
 			return res, err

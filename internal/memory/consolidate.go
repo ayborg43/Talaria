@@ -119,15 +119,20 @@ type Consolidation struct {
 	Added    int       `json:"added"`
 	Changed  int       `json:"changed"`
 	Removed  int       `json:"removed"`
+	LetGo    int       `json:"let_go,omitempty"` // notes the repair let go first: duplicates and stale guesses
 	Since    time.Time `json:"since"`
 	Until    time.Time `json:"until"`
 }
 
 // Summary is one line a person can read.
 func (c Consolidation) Summary() string {
+	tidy := ""
+	if c.LetGo > 0 {
+		tidy = fmt.Sprintf(" %d duplicate or stale note(s) let go.", c.LetGo)
+	}
 	if c.Sessions == 0 {
-		return "No new conversations to learn from."
+		return "No new conversations to learn from." + tidy
 	}
 	return fmt.Sprintf("Reviewed %d conversation(s): %d added, %d changed, %d removed.",
-		c.Sessions, c.Added, c.Changed, c.Removed)
+		c.Sessions, c.Added, c.Changed, c.Removed) + tidy
 }

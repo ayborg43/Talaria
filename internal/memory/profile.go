@@ -87,6 +87,7 @@ func (n *Notes) EditAt(t Target, index int, old, text string) error {
 	if err := checkTarget(t); err != nil {
 		return err
 	}
+	defer n.lock()()
 	entries, err := n.load(t)
 	if err != nil {
 		return err

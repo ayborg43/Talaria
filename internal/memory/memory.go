@@ -240,12 +240,18 @@ func (n *Notes) add(t Target, text, source string, ev evidence) error {
 	if text == "" {
 		return errors.New("content is empty")
 	}
+	defer n.lock()()
 	entries, err := n.load(t)
 	if err != nil {
 		return err
 	}
-	for _, e := range entries {
+	for i, e := range entries {
 		if strings.EqualFold(e.Text, text) {
+			// Said again, so it is not forgotten: an unconfirmed note that is repeated starts its time over.
+			if e.Unconfirmed && e.Date != "" && e.Date != today() {
+				entries[i].Date = today()
+				return n.save(t, entries)
+			}
 			return nil
 		}
 	}
@@ -296,6 +302,7 @@ func (n *Notes) rewrite(t Target, old, text, source, action string, ev evidence)
 	if text == "" {
 		return errors.New("content is empty")
 	}
+	defer n.lock()()
 	entries, err := n.load(t)
 	if err != nil {
 		return err
@@ -318,6 +325,7 @@ func (n *Notes) Remove(t Target, old, source string) error {
 	if err := checkTarget(t); err != nil {
 		return err
 	}
+	defer n.lock()()
 	entries, err := n.load(t)
 	if err != nil {
 		return err
@@ -401,6 +409,7 @@ func (n *Notes) Undo(id string) error {
 			return err
 		}
 	case "change", "supersede":
+		defer n.lock()()
 		entries, err := n.load(t)
 		if err != nil {
 			return err
@@ -414,7 +423,8 @@ func (n *Notes) Undo(id string) error {
 			return err
 		}
 		n.record(t, "undo", c.Text, c.Before, "you", "")
-	case "remove":
+	case "remove", "archive": // an archived note comes back the way a removed one does
+		defer n.lock()()
 		entries, err := n.load(t)
 		if err != nil {
 			return err

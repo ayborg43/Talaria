@@ -59,6 +59,7 @@ func (s *Server) sweepChats(now time.Time, dry bool) (SweepResult, int) {
 // sweepChatsLoop runs the sweep a minute after start and then every few hours until the server stops. The memory
 // review runs on the same clock: it keeps its own stamp, so a pass that already read the history is not repeated.
 func (s *Server) sweepChatsLoop(ctx context.Context) {
+	go s.repairNotesLoop(ctx) // the notes are tidied on this clock too, but every hour and with no model
 	t := time.NewTimer(time.Minute)
 	defer t.Stop()
 	for {

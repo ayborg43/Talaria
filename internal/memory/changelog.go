@@ -18,11 +18,12 @@ type Change struct {
 	ID     string    `json:"id,omitempty"`
 	At     time.Time `json:"at"`
 	Target string    `json:"target"`           // user or memory
-	Action string    `json:"action"`           // add, change, supersede, remove or undo
+	Action string    `json:"action"`           // add, change, supersede, remove, archive (let go by the repair) or undo
 	Before string    `json:"before,omitempty"` // what the note said before, for undo
 	Text   string    `json:"text,omitempty"`   // what it says now
 	Source string    `json:"source,omitempty"` // the conversation that made it, "consolidation", or "you"
 	Quote  string    `json:"quote,omitempty"`  // what the person said that the note rests on, checked against their messages
+	Why    string    `json:"why,omitempty"`    // why a note was let go, for an archive
 }
 
 // Log keeps the tail of the note changes, newest first when read.

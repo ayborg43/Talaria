@@ -853,11 +853,12 @@ function learnedCard(learned) {
       const when = c.at ? new Date(c.at).toLocaleDateString() : '';
       const what = c.action === 'add' ? 'Learned: ' + (c.text || '')
         : c.action === 'remove' ? 'Forgot: ' + (c.before || '')
+          : c.action === 'archive' ? 'Let go: ' + (c.before || '')
           : c.action === 'supersede' ? 'Replaced: ' + (c.before || '') + ' → ' + (c.text || '')
             : c.action === 'undo' ? 'Undid a change'
               : 'Changed: ' + (c.before || '') + ' → ' + (c.text || '');
       const who = (c.target === 'user' ? 'About you' : 'Its notes') + (when ? ' · ' + when : '');
-      const basis = c.quote ? 'You said: “' + c.quote + '”'
+      const basis = c.action === 'archive' ? 'Because it is ' + (c.why || 'no longer needed') : c.quote ? 'You said: “' + c.quote + '”'
         : (c.action === 'add' || c.action === 'change' || c.action === 'supersede') && c.source && c.source !== 'you' && c.target !== 'user' ? 'Unconfirmed: you never said this' : '';
       body.append(h('div', { class: 'row' },
         h('span', { class: 'grow' }, h('b', { text: what }), h('span', { class: 's', text: who }), basis ? h('span', { class: 's', text: basis }) : null),

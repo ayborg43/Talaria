@@ -342,6 +342,17 @@ Skills are plain markdown, so you can edit or write them by hand.
 Talk to Talaria from your phone. No extra dependencies; it long-polls the Bot API, so it needs no public URL.
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the token.
+**The notes also tidy themselves, with no model and no cost.** Every hour (and first thing in every review, even one that
+is not due or has no model to read with) a repair reads the two note files and lets go of exactly two kinds of note: a
+**duplicate**, a note that says the same thing as another once case, accents and punctuation are ignored (the stronger one
+stays: a confirmed note over an unconfirmed one, then the newer), and a **stale guess**, an *unconfirmed* note (the
+agent's own, resting on no quote from you) that is 60 days old and was not said again since. Saying it again restarts its
+60 days, and replacing it with a quoted version confirms it. Notes you wrote, notes with a quote, and notes with no
+date are never let go for being old. Nothing is deleted outright: each note let go appears in Settings → Recently
+learned as *Let go*, with the reason, and **Undo** puts it back (as your own note, dated today). Every change to the notes
+now takes a file lock, so the repair, the agent, the review and your edits in Settings (even from another process) cannot
+overwrite each other.
+
 2. Start the gateway once with only the token, to find your user ID:
    ```bash
    export TALARIA_TELEGRAM_TOKEN=123456:ABC...

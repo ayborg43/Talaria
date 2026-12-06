@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"talaria/internal/app"
 	"talaria/internal/gateway/chat"
@@ -110,5 +111,26 @@ func TestTheReviewCannotLearnFromWhatAJobWasHanded(t *testing.T) {
 	}
 	if res.Added != 0 || strings.Contains(rt.Notes().Prompt(), "0042") {
 		t.Fatalf("a note was learned from a job's prompt: %+v\n%s", res, rt.Notes().Prompt())
+	}
+}
+
+// The repair needs no model: even a review that is not due, or that has no model to read with, lets go of
+// duplicates, and says how many.
+func TestTheReviewTidiesDuplicatesFirstAndSaysSo(t *testing.T) {
+	rt := app.Open(app.Config{Home: t.TempDir()})
+	defer rt.Close()
+	for _, text := range []string{"likes tea", "Likes tea!"} {
+		if err := rt.Notes().Add("user", text, "you"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rt.Notes().MarkReviewed(time.Now()) // a pass already ran, so this one is not due
+	r := newMemoryReviewer(rt, nil, nil, nil)
+	res, err := r.Run(context.Background(), false)
+	if err != nil || res.LetGo != 1 || !strings.Contains(res.Summary(), "1 duplicate or stale note(s) let go") {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if es, _, _, _ := rt.Notes().Entries("user"); len(es) != 1 {
+		t.Fatalf("%+v", es)
 	}
 }
