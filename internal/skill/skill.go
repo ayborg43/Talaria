@@ -21,6 +21,8 @@ type Skill struct {
 	Name        string
 	Description string
 	Body        string
+	// Bundled is set on a guide that comes with Talaria (see Bundled), not one the person or the agent saved.
+	Bundled bool
 }
 
 // Store keeps one directory per skill: <Dir>/<name>/SKILL.md.
@@ -68,6 +70,9 @@ func (s *Store) Load(name string) (Skill, error) {
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		if os.IsNotExist(err) {
+			if g, ok := bundledNamed(name); ok { // not saved here: the one that comes with Talaria
+				return g, nil
+			}
 			return Skill{}, fmt.Errorf("no skill named %q", name)
 		}
 		return Skill{}, err
@@ -77,12 +82,26 @@ func (s *Store) Load(name string) (Skill, error) {
 	return sk, nil
 }
 
+// Saved reports whether the person (or the agent) has saved a skill of this name, as opposed to one that only comes
+// with Talaria.
+func (s *Store) Saved(name string) bool {
+	p, err := s.path(name)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(p)
+	return err == nil
+}
+
 func (s *Store) Delete(name string) error {
 	p, err := s.path(name)
 	if err != nil {
 		return err
 	}
 	if _, err := os.Stat(p); err != nil {
+		if _, ok := bundledNamed(name); ok {
+			return fmt.Errorf("%q comes with Talaria and cannot be deleted; save a skill with that name to replace it", name)
+		}
 		return fmt.Errorf("no skill named %q", name)
 	}
 	return os.RemoveAll(filepath.Dir(p))
@@ -107,10 +126,27 @@ func (s *Store) List() []Skill {
 	return out
 }
 
+// All is every skill the agent can load: the saved ones, then the bundled guides that no saved skill replaces.
+func (s *Store) All() []Skill {
+	saved := s.List()
+	have := make(map[string]bool, len(saved))
+	for _, sk := range saved {
+		have[sk.Name] = true
+	}
+	out := saved
+	for _, g := range Bundled() {
+		if !have[g.Name] {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
 // Index renders the skill list for the system prompt: names and descriptions
-// only, so full bodies are loaded on demand with skill_view.
+// only, so full bodies are loaded on demand with skill_view. The saved skills come first; the bundled guides are
+// listed after them, in the same short form, which is all they cost every conversation.
 func (s *Store) Index() string {
-	skills := s.List()
+	skills := s.All()
 	if len(skills) == 0 {
 		return ""
 	}

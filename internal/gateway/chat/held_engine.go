@@ -123,7 +123,15 @@ func (e *Engine) decideHeld(token string, user, chatID int64, choice Choice) (De
 	if choice == ChoiceAlways && (e.Permissions == nil || e.Destructive || h.Flagged || !e.Permissions.Rememberable(h.Tool)) {
 		choice = ChoiceAllow
 	}
-	if _, took := e.Held.Take(token); !took {
+	// A yes is written down as running, not forgotten: if Talaria stops before the call is made, or while it is made,
+	// the next start knows which of the two it was (see recoverHeld). A no needs no such care.
+	took := false
+	if choice == ChoiceDeny {
+		_, took = e.Held.Take(token)
+	} else {
+		_, took = e.Held.Allow(token)
+	}
+	if !took {
 		return DecisionAnswered, choice
 	}
 	e.mu.Lock()
@@ -153,10 +161,25 @@ func (e *Engine) carryOut(ctx context.Context, c *chat, a *agent.Agent, job resu
 	} else {
 		// The agent reports the start of the call itself (OnToolStart); its end is only reported for calls in the
 		// loop, so it is reported here.
-		out, err := a.CallApproved(ctx, h.Tool, json.RawMessage(h.Args))
-		result := out
-		if err != nil {
-			result = "error: " + err.Error()
+		var result string
+		if !e.Held.Start(h.Token) {
+			// Not being able to write down that the call began means a stop could not be told from "never ran".
+			e.Held.Finish(h.Token)
+			result = "error: not run: it could not be written down that this was starting, so it was not started. Tell the user, and ask again if they still want it."
+		} else {
+			out, err := a.CallApproved(ctx, h.Tool, json.RawMessage(h.Args))
+			result = out
+			if err != nil {
+				result = "error: " + err.Error()
+				if a.WasUncertain(h.Tool, h.Args) {
+					e.Held.Doubt(h.Token) // it may have happened, and the program may be stopping: this survives that
+				} else {
+					e.Held.Finish(h.Token)
+				}
+			} else {
+				e.Held.Finish(h.Token)
+				e.Held.Settle(h.Chat, h.Tool, h.Args) // run with the user's say-so, and answered
+			}
 		}
 		if tw, ok := e.T.(ToolWatcher); ok {
 			tw.ToolEnd(c.id, h.Tool, result)
@@ -174,4 +197,29 @@ func clipRunes(s string, n int) string {
 		return string(r[:n]) + "…"
 	}
 	return s
+}
+
+// recoverHeld settles what the last run left running. A call the user allowed and that never began is carried out now,
+// as they asked. A call that had begun and was not finished is not run again: the user is told, and the agent is told
+// not to repeat it (see Agent.MarkUncertain) unless they approve it anew.
+func (e *Engine) recoverHeld() {
+	unstarted, doubtful := e.Held.Recover() // settled now, so nothing that follows can run what must not be run
+	go func() {
+		for _, h := range unstarted {
+			e.mu.Lock()
+			e.answered[h.Token] = true
+			e.mu.Unlock()
+			c := e.chatFor(h.Chat)
+			select {
+			case c.resume <- resumeJob{h: h, choice: ChoiceAllow}:
+			case <-e.root.Done():
+				return
+			}
+		}
+		for _, h := range doubtful {
+			e.send(h.Chat, "Before Talaria stopped, you allowed "+h.Name+":\n"+clipRunes(h.Shown, 600)+
+				"\n\nIt had started, and I do not know whether it finished, so I will not run it again by myself. "+
+				"Please check whether it happened. If it did not and you still want it, ask me again and I will ask you first.")
+		}
+	}()
 }

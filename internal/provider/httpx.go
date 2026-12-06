@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,13 +21,38 @@ var (
 	requestLimit = 10 * time.Minute // whole-request limit when not streaming
 	backoff      = func(attempt int, resp *http.Response) time.Duration {
 		if resp != nil {
-			if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s >= 0 {
-				return min(time.Duration(s)*time.Second, 20*time.Second)
+			if d, ok := retryAfter(resp.Header.Get("Retry-After"), time.Now()); ok {
+				return min(d, maxRetryWait)
 			}
 		}
-		return time.Duration(1<<(attempt-1)) * time.Second
+		// Without word from the service: 1s, 2s, 4s..., spread over a fifth either way so that many clients that were
+		// refused together do not all come back together.
+		base := time.Duration(1<<(attempt-1)) * time.Second
+		return base - base/5 + time.Duration(rand.Int64N(int64(base)*2/5+1))
 	}
 )
+
+// maxRetryWait is the longest a request waits for a service that says when to come back; past it the failure is
+// reported (and a chain of models moves on to the next) instead of holding the conversation.
+const maxRetryWait = 20 * time.Second
+
+// retryAfter reads a Retry-After header: a number of seconds, or a date.
+func retryAfter(v string, now time.Time) (time.Duration, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	if s, err := strconv.Atoi(v); err == nil {
+		if s < 0 {
+			return 0, false
+		}
+		return time.Duration(s) * time.Second, true
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return max(t.Sub(now), 0), true
+	}
+	return 0, false
+}
 
 const (
 	maxAttempts = 3

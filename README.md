@@ -342,15 +342,16 @@ never guesses: a note has to come from what was said. The pass is stamped, so it
 same history twice. Settings → Recently learned lists what changed and can put any of it back,
 and the same screen can run a review now.
 
-`skill_save` and `skill_delete` ask for approval like `shell` does, because a saved skill
-steers every future session. Memory edits do not ask: they are small and capped.
-Skills are plain markdown, so you can edit or write them by hand.
+**Reading and correcting the notes from a terminal or a chat.** `tal memory [days]` (and `/memory` in a chat) prints every note
+about you and every note of the agent's, with how old each is and which ones rest on nothing you said, then what changed in the
+last 7 days (or 1 to 90), each with an id and, where there was one, the words of yours it rests on. `tal memory undo ID`
+(`/memory undo ID`) puts a change back, with the same refusal as Settings when the note has moved on. `tal memory import
+[-agent] [FILE]` takes a list of notes you paste or pipe in (a list from another assistant, a file of your own: bullets and
+numbers are dropped, headings skipped, duplicates not added twice) and adds each line as **your own** note, since you put it
+there: it goes in what Talaria knows about you, or with `-agent` in its own notes, up to the same size limit, and says how many
+did not fit. Each imported note is recorded and can be undone. It is not offered in a chat, where pasted text cannot be told from a
+command.
 
-## Telegram
-
-Talk to Talaria from your phone. No extra dependencies; it long-polls the Bot API, so it needs no public URL.
-
-1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the token.
 **The notes also tidy themselves, with no model and no cost.** Every hour (and first thing in every review, even one that
 is not due or has no model to read with) a repair reads the two note files and lets go of exactly two kinds of note: a
 **duplicate**, a note that says the same thing as another once case, accents and punctuation are ignored (the stronger one
@@ -362,6 +363,25 @@ learned as *Let go*, with the reason, and **Undo** puts it back (as your own not
 now takes a file lock, so the repair, the agent, the review and your edits in Settings (even from another process) cannot
 overwrite each other.
 
+`skill_save` and `skill_delete` ask for approval like `shell` does, because a saved skill
+steers every future session. Memory edits do not ask: they are small and capped.
+Skills are plain markdown, so you can edit or write them by hand.
+
+**Guides that come with Talaria.** Twelve short guides are built into the program (about 13 KB, never written to disk): research a
+question, triage the inbox, write a reply, plan the day, watch for a change, choose how to run something later, pursue a goal,
+find something in your files, fix a failing build, use the browser carefully, remember well, and what to do after an
+interrupted action. They appear in the skill list like yours (their one-line descriptions cost about 1.5 KB of every
+conversation's prompt) and the agent loads one with `skill_view` when it fits. A skill you save under the same name replaces the
+bundled one, and deleting yours brings it back; the bundled ones cannot be deleted. The thirteenth, *save what worked*, is how
+the agent turns a multi-step task into a skill of your own: after a task of four or more steps that could recur it offers, in
+one line, to save it, and writes it with {placeholders} for what changes and without anything specific to that one time
+or any secret; `skill_save` still asks for your approval.
+
+## Telegram
+
+Talk to Talaria from your phone. No extra dependencies; it long-polls the Bot API, so it needs no public URL.
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the token.
 2. Start the gateway once with only the token, to find your user ID:
    ```bash
    export TALARIA_TELEGRAM_TOKEN=123456:ABC...
@@ -587,6 +607,17 @@ later, even if Talaria has restarted in between: the saved step is carried out (
 up where it stopped, with the original request. Questions are kept in `~/.talaria/held_*.json` and lapse after a week. If the
 request cannot be saved, it is asked in the old way, where the agent waits for five minutes. Scheduled jobs and background tasks
 cannot ask, and are refused what needs asking, as before.
+
+**If Talaria stops after you said yes.** Your yes is written down as *running* before anything else happens, and again as *begun*
+just before the call is made. At the next start, a call you allowed that **never began** is carried out then, as you asked. One that
+**had begun** may or may not have taken effect, so it is **never run again by itself**: you are told in that chat what it was, the agent
+is told not to repeat it, and if it proposes the same call you are asked, with a note that an earlier attempt was in doubt. A call
+that was cut off while it ran (Talaria was stopped) is left in doubt the same way. In a conversation taken up again after a
+stop, any call that was asked for and never answered gets an answer: a call that sends or changes something is marked
+"may already have happened, do not repeat it" and a plain read is simply to be run again if still needed. The record
+(`running` and `doubtful` in `held_*.json`) lapses after a week. Not tried against a real chat service, only against the test ones;
+a call that ran with an approval asked on the spot (not saved) leaves no such record, and the activity log has no line for a call
+that was cut off by a power failure.
 
 **Telling it to message you on Telegram.** With Telegram connected, any agent, whether you asked it in the web app, in Discord or in
 a scheduled job, can send you a message there: say "research this and send me the summary on Telegram", or press the Telegram
@@ -2081,7 +2112,7 @@ and how it ended.
 
 | Path | Role |
 |---|---|
-| `cmd/tal` | CLI entrypoint (`tal`, `tal -p`, `tal gateway`, `tal cron list`, `tal log`, `tal policy`, `tal workspace`, `tal vault`, `tal connect`, `tal calendar`, `tal email`, `tal backup`, `tal restore`, `tal run`, `tal selftest`, `tal mcp serve`, `tal usage`, `tal digest`, `tal export`, `tal doctor`, `tal version`, `tal config`, `tal mcp list`, `tal env`) |
+| `cmd/tal` | CLI entrypoint (`tal`, `tal -p`, `tal gateway`, `tal cron list`, `tal log`, `tal policy`, `tal workspace`, `tal vault`, `tal connect`, `tal calendar`, `tal email` (and `tal email style`), `tal backup`, `tal restore`, `tal run`, `tal selftest`, `tal mcp serve`, `tal usage`, `tal digest`, `tal memory`, `tal export`, `tal doctor`, `tal version`, `tal config`, `tal mcp list`, `tal env`) |
 | `internal/app` | builds agents (tools, prompt, history) for the CLI and gateways |
 | `internal/cron` | schedule parser, job store, scheduler, `cron_*` tools |
 | `internal/execenv` | where the shell and file tools run: this machine, a Docker container, or an SSH host; also starts long-running processes there |

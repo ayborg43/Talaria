@@ -37,7 +37,7 @@ func TestSaveLoadListDelete(t *testing.T) {
 	if err := s.Delete("deploy-site"); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.List()) != 0 || s.Index() != "" {
+	if len(s.List()) != 0 || strings.Contains(s.Index(), "deploy-site") {
 		t.Fatal("skill still listed after delete")
 	}
 }

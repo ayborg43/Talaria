@@ -10,6 +10,7 @@
 //	tal log           what the agent has run (also: log 50, log denied)
 //	tal policy        permission rules and "always allow" choices (also: policy forget <chat|all>)
 //	tal connect       sign in to an MCP server that uses OAuth (also: connect NAME, disconnect NAME)
+//	tal memory        what the notes hold and what changed (also: memory undo ID, memory import [FILE])
 //	tal vault         saved logins the agent can use without seeing them (init, add, list, remove, passwd)
 //	tal workspace     set up the persistent workspace with a browser (up, down, status, shell, remove)
 //	tal env           list execution environments (also: check [name]); -env picks one to run in
@@ -130,6 +131,7 @@ var commands = []command{
 	{name: "connect", hint: "connect", needsConfig: true, run: (*cli).runConnectCmd},
 	{name: "disconnect", needsConfig: true, run: (*cli).runDisconnectCmd},
 	{name: "digest", hint: "digest [hours]", needsConfig: true, run: (*cli).runDigestCmd},
+	{name: "memory", hint: "memory [days]", needsConfig: true, run: (*cli).runMemoryCmd},
 	{name: "export", hint: "export", needsConfig: true, run: (*cli).runExportCmd},
 	{name: "usage", hint: "usage [days]", needsConfig: true, run: (*cli).runUsageCmd},
 	{name: "backup", hint: "backup", needsConfig: true, run: (*cli).runBackupCmd},
@@ -396,8 +398,6 @@ func (c *cli) runEmailCmd(args []string) error {
 	if len(args) > 0 && (args[0] == "login" || args[0] == "logout") {
 		return runEmailLogin(c.ctx, c.cfg, c.getenv, c.home, args, ask, os.Stdout, realConnectDeps)
 	}
-	var v *vault.Vault
-	if c.cfg.EmailAuth(c.getenv) != "" { // the tokens are in the vault
 	if len(args) > 0 && args[0] == "style" { // reads the Sent folder and asks a model, so it sets the model up
 		if err := c.setupModel(false); err != nil {
 			return err
@@ -405,6 +405,8 @@ func (c *cli) runEmailCmd(args []string) error {
 		defer c.closeModel()
 		return c.runEmailStyle(args[1:], os.Stdout)
 	}
+	var v *vault.Vault
+	if c.cfg.EmailAuth(c.getenv) != "" { // the tokens are in the vault
 		var err error
 		if v, err = openVault(c.cfg, c.home, ask, nil); err != nil && !errors.Is(err, vault.ErrNoVault) {
 			return err

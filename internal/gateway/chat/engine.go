@@ -207,6 +207,9 @@ func (e *Engine) Start(ctx context.Context) {
 	if e.Outbox != nil {
 		go e.drainLoop(ctx)
 	}
+	if e.Held != nil {
+		e.recoverHeld()
+	}
 }
 
 // drainLoop retries queued messages: once right away, for the backlog from
@@ -581,6 +584,9 @@ func (e *Engine) runOneWith(c *chat, text string, job *resumeJob) {
 		c.applied, c.turns = e.defaultEnv(), 0 // a new agent starts in the default environment
 		if e.Held != nil {
 			c.agent.Defer = e.deferRequest(c)
+			for _, h := range e.Held.DoubtfulFor(c.id) { // allowed, begun, and never known to have finished
+				c.agent.MarkUncertain(h.Tool, h.Args)
+			}
 		}
 		if len(c.pending) > 0 {
 			c.agent.Restore(c.pending) // an old conversation, taken up again

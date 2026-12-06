@@ -58,6 +58,9 @@ type wipeLog struct {
 	mu   sync.Mutex
 	ran  []string
 	runs int
+	// block, if set, makes a call wait until it is closed or the call is cut off: a call that is still running when
+	// Talaria stops.
+	block chan struct{}
 }
 
 func (w *wipeLog) get() []string {
@@ -73,7 +76,14 @@ func heldEngine(t *testing.T, path string, model *heldModel, wl *wipeLog) (*Engi
 		T: f, Allowed: map[int64]bool{1: true}, Stream: false, Destructive: true, HeldPath: path,
 		NewAgent: func(_ int64, approve func(string, string) bool) *agent.Agent {
 			reg := tool.NewRegistry()
-			reg.Register(tool.Tool{Name: "wipe", Risk: tool.RiskDeletes, Run: func(_ context.Context, args json.RawMessage) (string, error) {
+			reg.Register(tool.Tool{Name: "wipe", Risk: tool.RiskDeletes, Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+				if wl.block != nil {
+					select {
+					case <-wl.block:
+					case <-ctx.Done():
+						return "", ctx.Err()
+					}
+				}
 				wl.mu.Lock()
 				defer wl.mu.Unlock()
 				wl.ran = append(wl.ran, string(args))

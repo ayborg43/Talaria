@@ -372,6 +372,9 @@ func runGateway(c *cli) error {
 				return tasksCommand(c.rt.Cron, s.sched, s.name, chatID, args)
 			}},
 		}
+		cmds["memory"] = chat.Command{Help: "shows what I know about you and what changed lately (also: memory 30 for a month, memory undo ID)", Run: func(chatID int64, args []string) string {
+			return memoryCommand(c.rt.Notes(), args, time.Now())
+		}}
 		if gs := c.rt.Goals(); gs != nil {
 			cmds["goals"] = chat.Command{Help: "lists your goals (also: goals show ID, pause ID, resume ID, done ID, drop ID)", Run: func(chatID int64, args []string) string {
 				return goalsCommand(gs, c.rt.Cron, s.name, chatID, args)

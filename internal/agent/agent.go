@@ -202,6 +202,16 @@ func (a *Agent) unsureCalls() *unsureSet {
 	return a.unsure
 }
 
+// MarkUncertain records that a call, by tool and arguments, ended without a clear answer in an earlier run of the
+// program: it will not be run again on the model's say-so, only if the user approves it anew. The chat service uses
+// it for a call that was running when it stopped.
+func (a *Agent) MarkUncertain(name, args string) { a.unsureCalls().add(callKey(name, args)) }
+
+// WasUncertain reports whether a call, by tool and arguments, has ended without a clear answer in this conversation.
+func (a *Agent) WasUncertain(name, args string) bool {
+	return a.unsureCalls().has(callKey(name, args))
+}
+
 func (u *unsureSet) has(key string) bool { u.mu.Lock(); defer u.mu.Unlock(); return u.m[key] }
 func (u *unsureSet) add(key string)      { u.mu.Lock(); u.m[key] = true; u.mu.Unlock() }
 func (u *unsureSet) drop(key string)     { u.mu.Lock(); delete(u.m, key); u.mu.Unlock() }
@@ -282,7 +292,7 @@ func (a *Agent) Restore(transcript []provider.Message) {
 		msgs = append(msgs, provider.Message{Role: provider.RoleSystem, Content: a.System})
 	}
 	tainted := false
-	for _, m := range transcript {
+	for _, m := range a.settled(transcript) {
 		if m.Role == provider.RoleSystem {
 			continue // never a stored one: the system prompt is read fresh above
 		}
@@ -296,6 +306,51 @@ func (a *Agent) Restore(transcript []provider.Message) {
 	if tainted {
 		atomic.StoreInt32(&a.tainted, 1)
 	}
+}
+
+// Said to the model about a call that was asked for and has no recorded answer because the program stopped.
+const (
+	interruptedNote = "error: the program stopped before this call finished, so there is no result. It did not necessarily fail: run it again only if it is still needed."
+	interruptedActs = "error: the program stopped while this call ran, so it is not known whether it took effect. It may already have happened: do not repeat it. " +
+		"Find out whether it did (look in the service itself: the Sent folder, the timeline, the file) and tell the user what you found. It will not run again unless the user approves it."
+)
+
+// settled gives a stored transcript an answer for every call in it. A conversation is stored message by message, so
+// a stop can leave a turn whose calls were asked for and never answered: a model refuses a history like that, and,
+// worse, would never learn that a call which sends or changes something may have been made. A call that acts is
+// marked uncertain, so it is not run again unless the user approves; others are told to be run again if still needed.
+func (a *Agent) settled(transcript []provider.Message) []provider.Message {
+	answered := map[string]bool{}
+	for _, m := range transcript {
+		if m.Role == provider.RoleTool {
+			answered[m.ToolCallID] = true
+		}
+	}
+	var out []provider.Message
+	for _, m := range transcript {
+		out = append(out, m)
+		if m.Role != provider.RoleAssistant || len(m.ToolCalls) == 0 {
+			continue
+		}
+		// The answers belong straight after the message that asked: put the missing ones there.
+		for _, call := range m.ToolCalls {
+			if answered[call.ID] {
+				continue
+			}
+			note := interruptedNote
+			if a.Tools == nil {
+				// no registry to ask: it cannot be told what the call does, so it is treated as one that might act
+				a.MarkUncertain(call.Name, call.Arguments)
+				note = interruptedActs
+			} else if t, ok := a.Tools.Get(call.Name); ok && acts(t, call.Name, json.RawMessage(call.Arguments)) {
+				a.MarkUncertain(call.Name, call.Arguments)
+				note = interruptedActs
+			}
+			// The answers already stored for this turn follow it; ours are put before them, which is as valid.
+			out = append(out, provider.Message{Role: provider.RoleTool, ToolCallID: call.ID, Content: note})
+		}
+	}
+	return out
 }
 
 // Run appends the user's input, loops until the model answers without tool
@@ -751,6 +806,11 @@ func (a *Agent) executeTool(ctx context.Context, t tool.Tool, args string) (tool
 	}()
 	select {
 	case o := <-done:
+		if o.err != nil && tctx.Err() != nil {
+			// It failed as it was being cut off: a tool that gives up when its context ends reports that as its own
+			// error, and the request may already have gone out.
+			return o.out, tool.Uncertain(o.err)
+		}
 		return o.out, o.err
 	case <-tctx.Done():
 		if ctx.Err() != nil { // the run itself ended; the timeout did not fire

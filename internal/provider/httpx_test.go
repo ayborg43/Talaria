@@ -83,8 +83,13 @@ func TestRetryAfterAndBackoffSchedule(t *testing.T) {
 		{1, resp("9999"), 20 * time.Second}, // capped
 		{1, resp("soon"), time.Second},      // unparseable: fall back to the schedule
 	} {
-		if got := defaultBackoff(c.attempt, c.resp); got != c.want {
-			t.Errorf("attempt %d: got %v, want %v", c.attempt, got, c.want)
+		got := defaultBackoff(c.attempt, c.resp)
+		slack := time.Duration(0)
+		if c.resp == nil || c.resp.Header.Get("Retry-After") == "soon" {
+			slack = c.want / 5 // the schedule is spread a fifth either way (see backoff)
+		}
+		if got < c.want-slack || got > c.want+slack {
+			t.Errorf("attempt %d: got %v, want %v (±%v)", c.attempt, got, c.want, slack)
 		}
 	}
 }
@@ -163,5 +168,44 @@ func TestErrorMessageExtraction(t *testing.T) {
 		if got := errorMessage([]byte(in)); got != want {
 			t.Errorf("errorMessage(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestRetryAfterIsReadAsSecondsOrADate(t *testing.T) {
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		in   string
+		want time.Duration
+		ok   bool
+	}{
+		{"7", 7 * time.Second, true},
+		{" 0 ", 0, true},
+		{"-3", 0, false},
+		{"", 0, false},
+		{"soon", 0, false},
+		{now.Add(9 * time.Second).Format(http.TimeFormat), 9 * time.Second, true},
+		{now.Add(-time.Minute).Format(http.TimeFormat), 0, true}, // a date already past: come back now
+	} {
+		if got, ok := retryAfter(c.in, now); got != c.want || ok != c.ok {
+			t.Errorf("%q: got %v %v, want %v %v", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestTheDefaultBackoffGrowsAndIsCapped(t *testing.T) {
+	for attempt, base := range map[int]time.Duration{1: time.Second, 2: 2 * time.Second, 3: 4 * time.Second} {
+		for range 50 {
+			if d := backoff(attempt, nil); d < base*8/10 || d > base*12/10 {
+				t.Fatalf("attempt %d: %v is not within a fifth of %v", attempt, d, base)
+			}
+		}
+	}
+	resp := &http.Response{Header: http.Header{"Retry-After": {"3600"}}}
+	if d := backoff(1, resp); d != maxRetryWait {
+		t.Fatalf("an hour's wait was taken: %v", d)
+	}
+	resp.Header.Set("Retry-After", "2")
+	if d := backoff(1, resp); d != 2*time.Second {
+		t.Fatalf("the service's own word is used as it is: %v", d)
 	}
 }

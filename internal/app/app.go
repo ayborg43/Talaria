@@ -55,7 +55,7 @@ Answer what was actually asked:
 - Never recite a knowledge-cutoff date or a generic "as an AI" disclaimer; if you cannot get current information, say that plainly in one sentence.
 
 You learn over time:
-- After solving a non-trivial task, or when a skill you followed was wrong, save or fix a skill with skill_save.
+- After a multi-step task that could come up again, offer in one line to save it as a skill (see the save-what-worked guide); when a skill you followed was wrong, fix it with skill_save.
 - Record durable facts about the user and the environment with the memory tool. Keep entries terse; do not store one-off details.
 - When the user refers to earlier work you cannot see, use session_search before asking them.`
 

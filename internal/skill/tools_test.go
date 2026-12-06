@@ -24,8 +24,8 @@ func TestSkillTools(t *testing.T) {
 		}
 	}
 
-	if out, _ := run("skill_list", `{}`); !strings.Contains(out, "no skills") {
-		t.Fatalf("empty list: %q", out)
+	if out, _ := run("skill_list", `{}`); strings.Contains(out, "a-skill") || !strings.Contains(out, "research-a-question") {
+		t.Fatalf("with nothing saved, only the bundled guides are listed: %q", out)
 	}
 	if out, err := run("skill_save", `{"name":"a-skill","description":"d","body":"step one"}`); err != nil || !strings.Contains(out, "created") {
 		t.Fatalf("save: %q %v", out, err)

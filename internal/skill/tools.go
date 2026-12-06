@@ -44,9 +44,10 @@ func RegisterTools(r *tool.Registry, s *Store) {
 
 	r.Register(tool.Tool{
 		Name: "skill_save",
-		Description: "Create a skill, or overwrite an existing one to improve it. Use after solving a non-trivial task " +
-			"or when a skill you followed was wrong or incomplete. Body is markdown: when to use it, steps, pitfalls. " +
-			"To edit, skill_view first, then save the full revised body.",
+		Description: "Create a skill, or overwrite an existing one to improve it. Use after solving a multi-step task that could recur, " +
+			"once the user has said yes to saving it, or when a skill you followed was wrong or incomplete. Body is markdown: when to use it, " +
+			"inputs, steps, pitfalls. Write the parts that change as {placeholders}, leave out what was specific to this one time, and never " +
+			"include a secret. To edit, skill_view first, then save the full revised body.",
 		Schema: json.RawMessage(`{"type":"object","properties":{
 			"name":{"type":"string","description":"lowercase-hyphenated, e.g. deploy-static-site"},
 			"description":{"type":"string","description":"one line: what it does and when to use it"},
@@ -60,10 +61,14 @@ func RegisterTools(r *tool.Registry, s *Store) {
 				return "", err
 			}
 			_, loadErr := s.Load(a.Name)
+			saved := s.Saved(a.Name)
 			if err := s.Save(a.Name, a.Description, a.Body); err != nil {
 				return "", err
 			}
-			if loadErr == nil {
+			switch {
+			case loadErr == nil && !saved:
+				return "saved your own version of the bundled guide " + a.Name + ", which now replaces it", nil
+			case loadErr == nil:
 				return "updated skill " + a.Name, nil
 			}
 			return "created skill " + a.Name, nil

@@ -191,6 +191,14 @@ func (n *Notes) load(t Target) ([]Entry, error) {
 	return out, nil
 }
 
+// ErrFull is what a write that would not fit under a file's size limit matches (see errors.Is).
+var ErrFull = errors.New("the notes are full")
+
+type fullError struct{ msg string }
+
+func (e fullError) Error() string        { return e.msg }
+func (e fullError) Is(target error) bool { return target == ErrFull }
+
 // save writes the entries, one per line, dated and sourced where that is known.
 func (n *Notes) save(t Target, entries []Entry) error {
 	lines := make([]string, 0, len(entries))
@@ -199,8 +207,8 @@ func (n *Notes) save(t Target, entries []Entry) error {
 	}
 	text := strings.Join(lines, "\n")
 	if len(text) > caps[t] {
-		return fmt.Errorf("%s would be %d characters, over the %d limit: replace or remove entries to make room",
-			files[t], len(text), caps[t])
+		return fullError{fmt.Sprintf("%s would be %d characters, over the %d limit: replace or remove entries to make room",
+			files[t], len(text), caps[t])}
 	}
 	if err := os.MkdirAll(n.Dir, 0o700); err != nil {
 		return err
