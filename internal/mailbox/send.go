@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"mime"
 	"net"
@@ -103,38 +105,95 @@ func BuildMessage(o Outgoing, now time.Time) ([]byte, error) {
 }
 
 // SMTPFor derives the submission server from the IMAP one: imap.<domain>
-// becomes smtp.<domain> on port 465 (implicit TLS), the usual shape.
+// becomes smtp.<domain> on port 465 (implicit TLS), the usual shape. Microsoft's is the exception: smtp.office365.com
+// on 587, which starts in the clear and upgrades (STARTTLS).
 func SMTPFor(server string) string {
 	host, port, err := net.SplitHostPort(server)
 	if err != nil {
 		host, port = server, "993"
 	}
 	_ = port
+	if strings.EqualFold(host, "outlook.office365.com") {
+		return "smtp.office365.com:587"
+	}
 	if strings.HasPrefix(host, "imap.") {
 		host = "smtp." + strings.TrimPrefix(host, "imap.")
 	}
 	return net.JoinHostPort(host, "465")
 }
 
-// smtpSend is the real transport: implicit TLS, plain auth, never without TLS.
+// errAuthRefused is the SMTP server saying no to the sign-in.
+var errAuthRefused = errors.New("the mail server refused the sign-in")
+
+// smtpSend is the real transport with a password: encrypted, plain auth, never without TLS.
 func smtpSend(_ context.Context, server, user, pass, from string, to []string, msg []byte) error {
 	host, _, err := net.SplitHostPort(server)
 	if err != nil {
 		return fmt.Errorf("the SMTP server %q is not host:port", server)
 	}
-	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 15 * time.Second}, "tcp", server, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
-	if err != nil {
-		return fmt.Errorf("could not connect to the mail server %s", server)
-	}
-	defer conn.Close()
-	c, err := smtp.NewClient(conn, host)
-	if err != nil {
-		return fmt.Errorf("the mail server did not greet us")
-	}
-	defer c.Close()
+	var auth smtp.Auth
 	if user != "" {
-		if err := c.Auth(smtp.PlainAuth("", user, pass, host)); err != nil {
-			return fmt.Errorf("the mail server refused the sign-in")
+		auth = smtp.PlainAuth("", user, pass, host)
+	}
+	return smtpDeliver(server, startTLS(server), auth, from, to, msg)
+}
+
+// smtpSendOAuth is the real transport with an OAuth access token (XOAUTH2) in place of the password.
+func smtpSendOAuth(_ context.Context, server, user, token, from string, to []string, msg []byte) error {
+	return smtpDeliver(server, startTLS(server), xoauth2Auth{user: user, token: token}, from, to, msg)
+}
+
+// startTLS reports whether a server is reached by upgrading a plain connection (the submission port, 587) rather than
+// by TLS from the first byte (465).
+func startTLS(server string) bool {
+	_, port, err := net.SplitHostPort(server)
+	return err == nil && port == "587"
+}
+
+// smtpRootCAs replaces the system's trusted roots, for tests.
+var smtpRootCAs *x509.CertPool
+
+// smtpDeliver connects with TLS (from the first byte on port 465, by upgrading on 587), signs in if there is an auth,
+// and sends one message. It never signs in or sends over a connection that is not encrypted.
+func smtpDeliver(server string, upgrade bool, auth smtp.Auth, from string, to []string, msg []byte) error {
+	host, _, err := net.SplitHostPort(server)
+	if err != nil {
+		return fmt.Errorf("the SMTP server %q is not host:port", server)
+	}
+	cfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: smtpRootCAs}
+	var c *smtp.Client
+	if upgrade {
+		conn, derr := net.DialTimeout("tcp", server, 15*time.Second)
+		if derr != nil {
+			return fmt.Errorf("could not connect to the mail server %s", server)
+		}
+		conn.SetDeadline(time.Now().Add(time.Minute))
+		if c, err = smtp.NewClient(conn, host); err != nil {
+			conn.Close()
+			return fmt.Errorf("the mail server did not greet us")
+		}
+		defer c.Close()
+		if ok, _ := c.Extension("STARTTLS"); !ok {
+			return fmt.Errorf("the mail server does not offer encryption, so nothing was sent")
+		}
+		if err := c.StartTLS(cfg); err != nil {
+			return fmt.Errorf("the connection to the mail server could not be encrypted")
+		}
+	} else {
+		conn, derr := tls.DialWithDialer(&net.Dialer{Timeout: 15 * time.Second}, "tcp", server, cfg)
+		if derr != nil {
+			return fmt.Errorf("could not connect to the mail server %s", server)
+		}
+		conn.SetDeadline(time.Now().Add(time.Minute))
+		if c, err = smtp.NewClient(conn, host); err != nil {
+			conn.Close()
+			return fmt.Errorf("the mail server did not greet us")
+		}
+		defer c.Close()
+	}
+	if auth != nil {
+		if err := c.Auth(auth); err != nil {
+			return errAuthRefused
 		}
 	}
 	if err := c.Mail(from); err != nil {
@@ -172,7 +231,17 @@ func (s *Service) Send(ctx context.Context, o Outgoing) (string, error) {
 		return "", err
 	}
 	send := s.SendMail
-	if send == nil {
+	secret := s.secret()
+	if s.Token != nil { // OAuth: the access token goes where the password would
+		if send == nil {
+			send = smtpSendOAuth
+		}
+		tok, err := s.Token(ctx)
+		if err != nil {
+			return "", err
+		}
+		secret = tok
+	} else if send == nil {
 		send = smtpSend
 	}
 	server := s.SMTPServer
@@ -184,7 +253,26 @@ func (s *Service) Send(ctx context.Context, o Outgoing) (string, error) {
 	if addr := addressOnly(from); addr != "" {
 		from = addr
 	}
-	if err := send(ctx, server, s.login(), s.secret(), from, rcpts, msg); err != nil {
+	err = send(ctx, server, s.login(), secret, from, rcpts, msg)
+	if errors.Is(err, errAuthRefused) && s.Token != nil && s.Refresh != nil {
+		// The token may have been revoked or just expired: renew it and try once more.
+		if rerr := s.Refresh(ctx); rerr != nil {
+			return "", rerr
+		}
+		tok, terr := s.Token(ctx)
+		if terr != nil {
+			return "", terr
+		}
+		secret = tok
+		err = send(ctx, server, s.login(), secret, from, rcpts, msg)
+	}
+	if err != nil {
+		if s.Token != nil {
+			if errors.Is(err, errAuthRefused) {
+				return "", errors.New("the mail server refused the OAuth sign-in: sign in again with `tal email login`, and check that SMTP is allowed for the account (at Microsoft, SMTP AUTH must be enabled by the administrator)")
+			}
+			return "", scrubSecret(err, secret)
+		}
 		return "", s.scrubErr(err)
 	}
 	out := fmt.Sprintf("Sent %q to %s.\n", o.Subject, strings.Join(o.To, ", "))

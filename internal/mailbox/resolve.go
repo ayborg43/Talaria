@@ -54,8 +54,22 @@ func getenvOr(name string, getenv func(string) string) string {
 // missing or wrong instead of connecting. configured is false when nothing is
 // set at all.
 func Resolve(address, password, server string) (addr, pw, srv string, problems []string, configured bool) {
+	return resolve(address, password, server, "")
+}
+
+// ResolveOAuth is Resolve for a mailbox that signs in with OAuth: there is no password to ask for, and the server
+// defaults to the provider's (Gmail's or Microsoft's) rather than one found from the address.
+func ResolveOAuth(address, server string, p OAuthProvider) (addr, srv string, problems []string, configured bool) {
+	addr, _, srv, problems, configured = resolve(address, "", server, p.IMAP)
+	return addr, srv, problems, configured
+}
+
+// resolve is Resolve; with defaultServer set, the sign-in is OAuth, so no password is needed and a server that is not
+// given is defaultServer.
+func resolve(address, password, server, defaultServer string) (addr, pw, srv string, problems []string, configured bool) {
+	oauth := defaultServer != ""
 	addr, pw, srv = strings.TrimSpace(address), strings.TrimSpace(password), strings.TrimSpace(server)
-	if addr == "" && pw == "" && srv == "" {
+	if addr == "" && pw == "" && srv == "" && !oauth {
 		return "", "", "", nil, false
 	}
 	if addr == "" {
@@ -65,8 +79,11 @@ func Resolve(address, password, server string) (addr, pw, srv string, problems [
 	} else {
 		addr = a.Address
 	}
-	if pw == "" {
+	if pw == "" && !oauth {
 		problems = append(problems, "no app password is set: put one in Settings, or TALARIA_EMAIL_PASSWORD (an app password, not your normal password)")
+	}
+	if srv == "" && oauth {
+		srv = defaultServer
 	}
 	if srv == "" && addr != "" {
 		domain := ""

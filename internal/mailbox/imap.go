@@ -39,6 +39,8 @@ var allowed = map[string]bool{
 	// APPEND files the Sent copy of a message the user approved sending.
 	// Nothing here deletes, moves or marks mail.
 	"APPEND": true,
+	// AUTHENTICATE signs in with an OAuth token; it only proves who we are.
+	"AUTHENTICATE": true,
 }
 
 type atomV string // an unquoted word, a number or NIL
@@ -571,4 +573,52 @@ func (e *refused) Error() string {
 func (c *client) appendMessage(folder string, msg []byte) error {
 	_, err := c.run("APPEND", str(encodeFolder(folder)), raw("(\\Seen)"), lit(string(msg)))
 	return err
+}
+
+// authenticate signs in with XOAUTH2. blob is the base64 of the initial response (see xoauth2IMAP), which is all of
+// the base64 alphabet and so cannot end the line or start another command. With inline the server takes it on the
+// command line (SASL-IR); otherwise it is sent when the server asks.
+func (c *client) authenticate(blob string, inline bool) error {
+	if !allowed["AUTHENTICATE"] {
+		return errors.New("internal error: AUTHENTICATE is not allowed")
+	}
+	c.tag++
+	tag := fmt.Sprintf("T%03d", c.tag)
+	c.cnt.used = 0
+	line := tag + " AUTHENTICATE XOAUTH2"
+	if inline {
+		line += " " + blob
+	}
+	c.w.WriteString(line + "\r\n")
+	if err := c.w.Flush(); err != nil {
+		return err
+	}
+	sent := inline
+	for {
+		r, err := c.readOne()
+		if err != nil {
+			return err
+		}
+		switch {
+		case r.cont:
+			// Either the server wants the response, or (after the response) it is explaining a refusal, which is
+			// answered with an empty line before the server says no.
+			if !sent {
+				c.w.WriteString(blob + "\r\n")
+				sent = true
+			} else {
+				c.w.WriteString("\r\n")
+			}
+			if err := c.w.Flush(); err != nil {
+				return err
+			}
+		case r.tagged && r.tag == tag:
+			if r.status != "OK" {
+				return &refused{verb: "AUTHENTICATE", status: r.status, text: r.text}
+			}
+			return nil
+		case r.word == "BYE":
+			return errors.New("the mail server closed the connection")
+		}
+	}
 }

@@ -371,6 +371,14 @@ type Email struct {
 	Server      string `json:"server,omitempty"` // host or host:port; found from the address for common providers
 	Password    string `json:"password,omitempty"`
 	PasswordEnv string `json:"password_env,omitempty"` // variable holding an app password, instead of pasting it
+	// Auth signs in with OAuth instead of an app password: "google" or "microsoft". The owner registers Talaria as
+	// an app with the provider and gives its ID (and, at Google, its secret); `tal email login` then signs in and
+	// keeps the tokens in the vault. TALARIA_EMAIL_AUTH, _CLIENT_ID, _CLIENT_SECRET and _TENANT fill what is empty.
+	Auth            string `json:"auth,omitempty"`
+	ClientID        string `json:"client_id,omitempty"`
+	ClientSecret    string `json:"client_secret,omitempty"`
+	ClientSecretEnv string `json:"client_secret_env,omitempty"`
+	Tenant          string `json:"tenant,omitempty"` // Microsoft: "common" (the default), "organizations", "consumers", a domain or a tenant ID
 }
 
 // ValidCalendarName reports whether name fits a calendar: lower-case letters,
@@ -818,7 +826,7 @@ func (c *Config) hasInlineSecrets() bool {
 		c.WhatsApp.Token != "" || c.WhatsApp.AppSecret != "" || c.WhatsApp.VerifyToken != "" {
 		return true
 	}
-	if c.Email.Password != "" {
+	if c.Email.Password != "" || c.Email.ClientSecret != "" {
 		return true
 	}
 	for _, cal := range c.Calendars {
@@ -1295,6 +1303,26 @@ func (c *Config) WhatsAppAppSecret(getenv func(string) string) string {
 // WhatsAppVerifyToken returns the string Meta sends back when it checks the webhook's address.
 func (c *Config) WhatsAppVerifyToken(getenv func(string) string) string {
 	return secretFrom(c.WhatsApp.VerifyToken, c.WhatsApp.VerifyTokenEnv, getenv, "TALARIA_WHATSAPP_VERIFY_TOKEN")
+}
+
+// EmailAuth says how the mailbox signs in: "" for an app password, else "google" or "microsoft" (OAuth).
+func (c *Config) EmailAuth(getenv func(string) string) string {
+	return strings.ToLower(strings.TrimSpace(secretFrom(c.Email.Auth, "", getenv, "TALARIA_EMAIL_AUTH")))
+}
+
+// EmailClientID is the OAuth client Talaria signs in to the mailbox as. It identifies the app, and is not secret.
+func (c *Config) EmailClientID(getenv func(string) string) string {
+	return strings.TrimSpace(secretFrom(c.Email.ClientID, "", getenv, "TALARIA_EMAIL_CLIENT_ID"))
+}
+
+// EmailClientSecret is that client's secret, for providers whose clients have one (Google's).
+func (c *Config) EmailClientSecret(getenv func(string) string) string {
+	return strings.TrimSpace(secretFrom(c.Email.ClientSecret, c.Email.ClientSecretEnv, getenv, "TALARIA_EMAIL_CLIENT_SECRET"))
+}
+
+// EmailTenant is the Microsoft tenant the sign-in goes through; empty means "common".
+func (c *Config) EmailTenant(getenv func(string) string) string {
+	return strings.TrimSpace(secretFrom(c.Email.Tenant, "", getenv, "TALARIA_EMAIL_TENANT"))
 }
 
 // XToken returns the X access token: x.token when set, else TALARIA_X_TOKEN,

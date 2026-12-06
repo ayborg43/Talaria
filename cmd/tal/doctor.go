@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,7 +11,9 @@ import (
 
 	"talaria/internal/calendar"
 	"talaria/internal/config"
+	"talaria/internal/mailbox"
 	"talaria/internal/ops"
+	"talaria/internal/vault"
 	"talaria/internal/version"
 )
 
@@ -159,15 +162,20 @@ func runDoctor(cfg *config.Config, cfgPath, home string, getenv func(string) str
 		}
 	}
 
-	if m, problems, configured := mailConfig(cfg.Email, getenv); configured {
+	if m, problems, configured := mailConfigFor(cfg, getenv); configured {
 		fmt.Fprintln(out, "\nEmail")
 		for _, pr := range problems {
 			bad("%s", pr)
 		}
 		if len(problems) == 0 {
 			ok("mailbox %s, read-only, over an encrypted connection to %s", m.Address, m.Server)
-			if m.microsoft() {
-				note("Microsoft has mostly turned off app-password sign-in for IMAP: if sign-in is refused, this account may need OAuth, which Talaria does not do yet")
+			switch {
+			case m.OAuth != nil:
+				mailSignInStatus(cfg, home, m, ok, note, bad)
+			case m.microsoft():
+				note("Microsoft has mostly turned off app-password sign-in for IMAP: if sign-in is refused, set email.auth to \"microsoft\" to sign in with OAuth instead (see the README)")
+			case mailbox.GuessAuth(m.Address) == mailbox.AuthGoogle:
+				note("a Gmail account can sign in with OAuth instead of an app password: set email.auth to \"google\" (see the README)")
 			}
 		}
 	}
@@ -309,4 +317,28 @@ func usedEnvironments(cfg *config.Config, getenv func(string) string) []string {
 		add(n)
 	}
 	return out
+}
+
+// mailSignInStatus says whether the mailbox's OAuth sign-in is in the vault and whether it can still be renewed. It reads
+// the vault only if the passphrase is already available: doctor never asks for one.
+func mailSignInStatus(cfg *config.Config, home string, m mailSettings, ok, note, bad func(string, ...any)) {
+	ok("signs in with %s, client %s", m.OAuth.Provider.Label, m.OAuth.ClientID)
+	v, err := openVault(cfg, home, nil, nil)
+	switch {
+	case errors.Is(err, vault.ErrNoVault):
+		bad("no vault yet, so there is nowhere to keep the sign-in: `tal vault init`, then `%s`", mailSignIn)
+		return
+	case err != nil:
+		note("the vault could not be unlocked here (%v), so whether the mailbox is signed in was not checked", err)
+		return
+	}
+	c, found := v.Get(mailCred)
+	switch {
+	case !found || c.OAuth == nil:
+		bad("not signed in: run `%s`", mailSignIn)
+	case c.OAuth.RefreshToken == "":
+		bad("the sign-in has no way to be renewed: run `%s` again", mailSignIn)
+	default:
+		ok("signed in (renews itself)")
+	}
 }

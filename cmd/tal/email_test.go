@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"net/http/httptest"
@@ -55,7 +56,7 @@ func TestMailSettingsThatAreWrongAreNamedAndLeaveMailOff(t *testing.T) {
 		{map[string]string{"TALARIA_EMAIL": "me@x.example", "TALARIA_EMAIL_PASSWORD": "pw", "TALARIA_EMAIL_SERVER": "bad host"}, "must be a server name"},
 	}
 	for _, c := range cases {
-		svc, problems := buildMailbox(&config.Config{}, envOf(c.env))
+		svc, problems := buildMailbox(&config.Config{}, envOf(c.env), nil)
 		if svc != nil || len(problems) == 0 || !strings.Contains(strings.Join(problems, "|"), c.want) {
 			t.Errorf("%v: want %q, got %v (service %v)", c.env, c.want, problems, svc != nil)
 		}
@@ -91,7 +92,7 @@ func TestWhatSettingsSavedWinsOverTheEnvironment(t *testing.T) {
 }
 
 func TestTheServiceGetsTheSettingsAndTheZone(t *testing.T) {
-	svc, problems := buildMailbox(&config.Config{}, envOf(map[string]string{"TALARIA_EMAIL": "me@gmail.com", "TALARIA_EMAIL_PASSWORD": "pw", "TALARIA_TIMEZONE": "Africa/Lagos"}))
+	svc, problems := buildMailbox(&config.Config{}, envOf(map[string]string{"TALARIA_EMAIL": "me@gmail.com", "TALARIA_EMAIL_PASSWORD": "pw", "TALARIA_TIMEZONE": "Africa/Lagos"}), nil)
 	if svc == nil || len(problems) != 0 || svc.Address != "me@gmail.com" || svc.Server != "imap.gmail.com:993" || svc.Display.String() != "Africa/Lagos" {
 		t.Fatalf("%+v %v", svc, problems)
 	}
@@ -146,6 +147,8 @@ type tinyIMAP struct {
 	mu   sync.Mutex
 	cmds []string
 	ln   net.Listener
+	// token, if set, makes this a server that signs in with XOAUTH2 and takes only that token.
+	token string
 }
 
 func startTinyIMAP(t *testing.T) (*tinyIMAP, func(*mailbox.Service)) {
@@ -194,6 +197,15 @@ func (s *tinyIMAP) handle(conn net.Conn) {
 		}
 		tag, verb := f[0], strings.ToUpper(f[1])
 		switch {
+		case verb == "CAPABILITY" && s.token != "":
+			fmt.Fprintf(w, "* CAPABILITY IMAP4rev1 AUTH=XOAUTH2 SASL-IR\r\n%s OK ok\r\n", tag)
+		case verb == "AUTHENTICATE":
+			raw, _ := base64.StdEncoding.DecodeString(f[len(f)-1])
+			if s.token != "" && strings.HasSuffix(string(raw), "auth=Bearer "+s.token+"\x01\x01") {
+				fmt.Fprintf(w, "%s OK ok\r\n", tag)
+			} else {
+				fmt.Fprintf(w, "%s NO refused\r\n", tag)
+			}
 		case verb == "CAPABILITY":
 			fmt.Fprintf(w, "* CAPABILITY IMAP4rev1\r\n%s OK ok\r\n", tag)
 		case verb == "LOGIN":

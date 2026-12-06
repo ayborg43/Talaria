@@ -262,7 +262,7 @@ func (c *cli) setupModel(gateway bool) (err error) {
 	for _, p := range calProblems {
 		c.log.Warn(p)
 	}
-	mailSvc, mailProblems := buildMailbox(c.cfg, c.getenv)
+	mailSvc, mailProblems := buildMailbox(c.cfg, c.getenv, vlt)
 	for _, p := range mailProblems {
 		c.log.Warn(p)
 	}
@@ -385,7 +385,21 @@ func (c *cli) runCalendarCmd(args []string) error {
 }
 
 func (c *cli) runEmailCmd(args []string) error {
-	return runEmail(c.ctx, c.cfg, c.getenv, args, os.Stdout)
+	var ask prompter
+	if isTerminal(os.Stdin) {
+		ask = newTerminal()
+	}
+	if len(args) > 0 && (args[0] == "login" || args[0] == "logout") {
+		return runEmailLogin(c.ctx, c.cfg, c.getenv, c.home, args, ask, os.Stdout, realConnectDeps)
+	}
+	var v *vault.Vault
+	if c.cfg.EmailAuth(c.getenv) != "" { // the tokens are in the vault
+		var err error
+		if v, err = openVault(c.cfg, c.home, ask, nil); err != nil && !errors.Is(err, vault.ErrNoVault) {
+			return err
+		}
+	}
+	return runEmailVault(c.ctx, c.cfg, c.getenv, v, args, os.Stdout, nil)
 }
 
 func (c *cli) runDoctorCmd(args []string) error {

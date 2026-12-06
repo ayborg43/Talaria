@@ -93,15 +93,13 @@ func (l Login) Run(ctx context.Context) (*vault.OAuthData, error) {
 	md := disc.Server
 
 	// Where the browser is sent back to: this machine, on a port of its own.
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", l.Config.RedirectPort))
+	ln, redirect, err := l.listen("127.0.0.1")
 	if err != nil {
-		return nil, fmt.Errorf("cannot listen for the sign-in to come back: %w", err)
+		return nil, err
 	}
 	defer ln.Close()
-	redirect := fmt.Sprintf("http://127.0.0.1:%d/callback", ln.Addr().(*net.TCPAddr).Port)
 
-	scopes := l.Config.Scopes
-	scope := strings.Join(scopes, " ")
+	scope := strings.Join(l.Config.Scopes, " ")
 	if scope == "" {
 		scope = disc.Scope
 	}
@@ -116,15 +114,104 @@ func (l Login) Run(ctx context.Context) (*vault.OAuthData, error) {
 		}
 	}
 
+	tok, err := l.authorize(ctx, hc, ln, redirect, md, client, scope, disc.Resource, nil)
+	if err != nil {
+		return nil, err
+	}
+	data := &vault.OAuthData{
+		Issuer: md.Issuer, TokenEndpoint: md.TokenEndpoint, RevocationEndpoint: md.RevocationEndpoint,
+		ClientID: client.ID, ClientSecret: client.Secret, TokenAuthMethods: md.TokenAuthMethods, Resource: disc.Resource,
+		AccessToken: tok.AccessToken, RefreshToken: tok.RefreshToken, Expiry: tok.expiry(time.Now()),
+	}
+	if tok.Scope != "" {
+		data.Scopes = strings.Fields(tok.Scope)
+	} else if scope != "" {
+		data.Scopes = strings.Fields(scope)
+	}
+	return data, nil
+}
+
+// Provider is an authorization server whose addresses are known in advance, with a client the owner registered
+// there: Google and Microsoft sign-in for mail, which are not MCP servers and publish no discovery document.
+type Provider struct {
+	AuthorizationEndpoint, TokenEndpoint, RevocationEndpoint string
+	// Scope is what is asked for, space separated.
+	Scope string
+	// Extra are further parameters of the authorization request (Google needs access_type=offline to hand out a refresh token).
+	Extra url.Values
+	// RedirectHost is the name the browser is sent back to on this machine: Google takes the loopback address,
+	// Microsoft only "localhost".
+	RedirectHost string
+}
+
+// RunProvider signs in to a Provider with the client in l.Config (ClientID is required; ClientSecret if the
+// provider's kind of client has one). The tokens carry no Resource, so renewing them sends none.
+func (l Login) RunProvider(ctx context.Context, p Provider) (*vault.OAuthData, error) {
+	if l.Config.ClientID == "" {
+		return nil, errors.New("a client ID is needed: register Talaria with the provider and give it")
+	}
+	hc := l.HC
+	if hc == nil {
+		hc = NewHTTPClient()
+	}
+	host := p.RedirectHost
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	ln, redirect, err := l.listen(host)
+	if err != nil {
+		return nil, err
+	}
+	defer ln.Close()
+	md := Metadata{AuthorizationEndpoint: p.AuthorizationEndpoint, TokenEndpoint: p.TokenEndpoint, RevocationEndpoint: p.RevocationEndpoint}
+	client := Client{ID: l.Config.ClientID, Secret: l.Config.ClientSecret}
+	tok, err := l.authorize(ctx, hc, ln, redirect, md, client, p.Scope, "", p.Extra)
+	if err != nil {
+		return nil, err
+	}
+	if tok.RefreshToken == "" {
+		return nil, errors.New("the provider gave no refresh token, so the sign-in could not be kept: remove Talaria's access in your account's security page and sign in again")
+	}
+	data := &vault.OAuthData{
+		TokenEndpoint: md.TokenEndpoint, RevocationEndpoint: md.RevocationEndpoint,
+		ClientID: client.ID, ClientSecret: client.Secret,
+		AccessToken: tok.AccessToken, RefreshToken: tok.RefreshToken, Expiry: tok.expiry(time.Now()),
+		Scopes: strings.Fields(p.Scope),
+	}
+	if tok.Scope != "" {
+		data.Scopes = strings.Fields(tok.Scope)
+	}
+	return data, nil
+}
+
+// listen opens the port the browser is sent back to. The listener is on the loopback address; host is only the
+// name written into the redirect address.
+func (l Login) listen(host string) (net.Listener, string, error) {
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", l.Config.RedirectPort))
+	if err != nil {
+		return nil, "", fmt.Errorf("cannot listen for the sign-in to come back: %w", err)
+	}
+	return ln, fmt.Sprintf("http://%s:%d/callback", host, ln.Addr().(*net.TCPAddr).Port), nil
+}
+
+// authorize sends the user to the authorization endpoint, waits for the browser (or a pasted address) to come back
+// with a code, and exchanges it for tokens. resource is sent when the server is an MCP server; extra are further
+// parameters of the authorization request.
+func (l Login) authorize(ctx context.Context, hc *http.Client, ln net.Listener, redirect string, md Metadata, client Client, scope, resource string, extra url.Values) (*tokenResponse, error) {
 	verifier, challenge := pkce()
 	state := randomString(24)
 	q := url.Values{
 		"response_type": {"code"}, "client_id": {client.ID}, "redirect_uri": {redirect},
 		"state": {state}, "code_challenge": {challenge}, "code_challenge_method": {"S256"},
-		"resource": {disc.Resource},
+	}
+	if resource != "" {
+		q.Set("resource", resource)
 	}
 	if scope != "" {
 		q.Set("scope", scope)
+	}
+	for k, v := range extra {
+		q[k] = v
 	}
 	authURL, err := withQuery(md.AuthorizationEndpoint, q)
 	if err != nil {
@@ -208,24 +295,14 @@ func (l Login) Run(ctx context.Context) (*vault.OAuthData, error) {
 		return nil, errors.New("the sign-in came back without a code")
 	}
 
-	tok, err := exchange(ctx, hc, md, client, url.Values{
+	form := url.Values{
 		"grant_type": {"authorization_code"}, "code": {cb.code}, "redirect_uri": {redirect},
-		"code_verifier": {verifier}, "resource": {disc.Resource},
-	})
-	if err != nil {
-		return nil, err
+		"code_verifier": {verifier},
 	}
-	data := &vault.OAuthData{
-		Issuer: md.Issuer, TokenEndpoint: md.TokenEndpoint, RevocationEndpoint: md.RevocationEndpoint,
-		ClientID: client.ID, ClientSecret: client.Secret, TokenAuthMethods: md.TokenAuthMethods, Resource: disc.Resource,
-		AccessToken: tok.AccessToken, RefreshToken: tok.RefreshToken, Expiry: tok.expiry(time.Now()),
+	if resource != "" {
+		form.Set("resource", resource)
 	}
-	if tok.Scope != "" {
-		data.Scopes = strings.Fields(tok.Scope)
-	} else if scope != "" {
-		data.Scopes = strings.Fields(scope)
-	}
-	return data, nil
+	return exchange(ctx, hc, md, client, form)
 }
 
 type callback struct {

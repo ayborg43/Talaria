@@ -28,8 +28,12 @@ const renewBefore = time.Minute
 type Source struct {
 	Vault  *vault.Vault
 	Server string // the MCP server's name in the config
-	HC     *http.Client
-	Now    func() time.Time // defaults to time.Now; tests override
+	// Cred is what the sign-in is called in the vault; empty means CredentialName(Server). Hint is the command that
+	// signs in again, for the messages; empty means `tal connect SERVER`. Mail uses both, so its sign-in cannot
+	// collide with an MCP server of the same name.
+	Cred, Hint string
+	HC         *http.Client
+	Now        func() time.Time // defaults to time.Now; tests override
 
 	mu       sync.Mutex
 	lastSent string // the token last handed out, so a refusal of it can be told from a refusal of a newer one
@@ -49,12 +53,24 @@ func (s *Source) hc() *http.Client {
 	return NewHTTPClient()
 }
 
-func (s *Source) name() string { return CredentialName(s.Server) }
+func (s *Source) name() string {
+	if s.Cred != "" {
+		return s.Cred
+	}
+	return CredentialName(s.Server)
+}
+
+func (s *Source) hint() string {
+	if s.Hint != "" {
+		return s.Hint
+	}
+	return "tal connect " + s.Server
+}
 
 func (s *Source) get() (vault.Credential, error) {
 	c, ok := s.Vault.Get(s.name())
 	if !ok || c.OAuth == nil {
-		return vault.Credential{}, fmt.Errorf("%w: run `tal connect %s`", ErrNotSignedIn, s.Server)
+		return vault.Credential{}, fmt.Errorf("%w: run `%s`", ErrNotSignedIn, s.hint())
 	}
 	return c, nil
 }
@@ -126,7 +142,7 @@ func (s *Source) renew(ctx context.Context, refused string) (vault.Credential, e
 			return nil // another process renewed it while this one waited for the lock
 		}
 		if o.RefreshToken == "" {
-			return fmt.Errorf("%w: run `tal connect %s`", ErrSignedOut, s.Server)
+			return fmt.Errorf("%w: run `%s`", ErrSignedOut, s.hint())
 		}
 		form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {o.RefreshToken}}
 		if o.Resource != "" {
@@ -135,7 +151,7 @@ func (s *Source) renew(ctx context.Context, refused string) (vault.Credential, e
 		tok, err := exchange(ctx, s.hc(), Metadata{TokenEndpoint: o.TokenEndpoint, TokenAuthMethods: o.TokenAuthMethods}, Client{ID: o.ClientID, Secret: o.ClientSecret}, form)
 		if err != nil {
 			if errors.Is(err, ErrSignedOut) {
-				return fmt.Errorf("%w: run `tal connect %s`", ErrSignedOut, s.Server)
+				return fmt.Errorf("%w: run `%s`", ErrSignedOut, s.hint())
 			}
 			return err
 		}
@@ -165,6 +181,19 @@ func Save(v *vault.Vault, server string, data *vault.OAuthData) error {
 		return errors.New("the sign-in names no server")
 	}
 	return v.Add(vault.Credential{Name: CredentialName(server), Kind: vault.KindOAuth, Sites: []string{u.Scheme + "://" + u.Host}, OAuth: data})
+}
+
+// SaveProvider stores a sign-in that is not for an MCP server (mail's), under the vault name given. It is kept like
+// the others, and like them cannot be typed into a page: sites only says which host it is for.
+func SaveProvider(v *vault.Vault, name, site string, data *vault.OAuthData) error {
+	if data == nil || data.RefreshToken == "" {
+		return errors.New("a sign-in with no way to renew it cannot be kept")
+	}
+	u, err := url.Parse(site)
+	if err != nil || u.Host == "" {
+		return errors.New("the sign-in names no server")
+	}
+	return v.Add(vault.Credential{Name: name, Kind: vault.KindOAuth, Sites: []string{u.Scheme + "://" + u.Host}, OAuth: data})
 }
 
 // Revoke tells the authorization server to forget the sign-in's refresh token,

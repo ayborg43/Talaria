@@ -34,6 +34,11 @@ type Service struct {
 	// SMTPServer is the submission server (host:port, implicit TLS); empty
 	// derives it from Server with SMTPFor.
 	SMTPServer string
+	// Token, if set, signs in with OAuth (XOAUTH2) in place of the password: it returns a current access token, renewing
+	// it when it is old. Refresh renews it after a server refused the one handed out; either may fail with the reason
+	// to sign in again. Set both from oauth.Source.
+	Token   func(ctx context.Context) (string, error)
+	Refresh func(ctx context.Context) error
 	// SendMail replaces the SMTP transport, for tests.
 	SendMail func(ctx context.Context, server, user, pass, from string, to []string, msg []byte) error
 
@@ -154,20 +159,62 @@ func (s *Service) session(ctx context.Context, fn func(c *client) error) (err er
 		if cerr != nil {
 			return s.scrubErr(cerr)
 		}
-		for _, k := range caps.caps {
-			if k == "LOGINDISABLED" {
-				return errors.New("the mail server does not allow password sign-in on this connection")
+		if s.Token != nil {
+			if err := s.signInOAuth(ctx, c, caps.caps); err != nil {
+				return err
 			}
-		}
-		if _, lerr := c.run("LOGIN", str(s.login()), str(s.secret())); lerr != nil {
-			var r *refused
-			if errors.As(lerr, &r) {
-				return errors.New("the mail server refused the sign-in: check the address and the app password (a normal account password usually does not work), and that IMAP is turned on for the account")
+		} else {
+			for _, k := range caps.caps {
+				if k == "LOGINDISABLED" {
+					return errors.New("the mail server does not allow password sign-in on this connection")
+				}
 			}
-			return s.scrubErr(lerr)
+			if _, lerr := c.run("LOGIN", str(s.login()), str(s.secret())); lerr != nil {
+				var r *refused
+				if errors.As(lerr, &r) {
+					return errors.New("the mail server refused the sign-in: check the address and the app password (a normal account password usually does not work), and that IMAP is turned on for the account")
+				}
+				return s.scrubErr(lerr)
+			}
 		}
 	}
 	return s.scrubErr(fn(c))
+}
+
+// signInOAuth signs in with XOAUTH2. A refusal is tried once more with a renewed token, since the one in hand may have
+// been revoked or may have just expired; a second refusal means the owner has to sign in again.
+func (s *Service) signInOAuth(ctx context.Context, c *client, caps []string) error {
+	if !slices.Contains(caps, "AUTH=XOAUTH2") {
+		return errors.New("the mail server does not offer OAuth sign-in (XOAUTH2): check email.server, or use an app password")
+	}
+	inline := slices.Contains(caps, "SASL-IR")
+	attempt := func() error {
+		tok, err := s.Token(ctx)
+		if err != nil {
+			return err
+		}
+		return scrubSecret(c.authenticate(xoauth2IMAP(s.login(), tok), inline), tok)
+	}
+	err := attempt()
+	var r *refused
+	if errors.As(err, &r) && s.Refresh != nil {
+		if rerr := s.Refresh(ctx); rerr != nil {
+			return rerr
+		}
+		err = attempt()
+	}
+	if errors.As(err, &r) {
+		return errors.New("the mail server refused the OAuth sign-in: sign in again with `tal email login`, and check that IMAP is turned on for the account (at Microsoft, that the administrator allows IMAP and SMTP AUTH)")
+	}
+	return err
+}
+
+// scrubSecret keeps a secret out of an error's message, while errors.Is and errors.As keep working.
+func scrubSecret(err error, secret string) error {
+	if err == nil || secret == "" {
+		return err
+	}
+	return &scrubbedError{msg: strings.ReplaceAll(err.Error(), secret, "<token>"), err: err}
 }
 
 // Folders lists the folders that can be opened.

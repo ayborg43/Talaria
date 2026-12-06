@@ -29,7 +29,9 @@ type fakeIMAP struct {
 	greeting string
 	// custom, if set, answers a command instead of the normal handling; it returns true when it has.
 	custom func(w *bufio.Writer, tag, verb, rest string) bool
-	ln     net.Listener
+	// rawLine, if set, sees every line first, so it can take one that is not a command (an answer to a continuation).
+	rawLine func(w *bufio.Writer, line string) bool
+	ln      net.Listener
 }
 
 var fakeStamp = "22-Oct-2026 08:30:00 +0000"
@@ -133,6 +135,9 @@ func (f *fakeIMAP) handle(conn net.Conn) {
 // process answers one command, with the lock held. It reports whether the connection is finished.
 func (f *fakeIMAP) process(w *bufio.Writer, line string) bool {
 	f.cmds = append(f.cmds, line)
+	if f.rawLine != nil && f.rawLine(w, line) {
+		return false
+	}
 	for once := true; once; once = false {
 		parts := strings.SplitN(line, " ", 3)
 		if len(parts) < 2 {

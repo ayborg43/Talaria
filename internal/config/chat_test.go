@@ -53,3 +53,33 @@ func TestSlackAndWhatsAppSecretsComeFromTheFileThenTheEnvironment(t *testing.T) 
 		t.Error("an inline verify token is not noticed")
 	}
 }
+
+func TestMailOAuthSettingsAreReadFromTheFileThenTheEnvironment(t *testing.T) {
+	env := map[string]string{"TALARIA_EMAIL_AUTH": " Google ", "TALARIA_EMAIL_CLIENT_ID": "env-id", "TALARIA_EMAIL_CLIENT_SECRET": "env-secret", "TALARIA_EMAIL_TENANT": "contoso.com", "NAMED": "named-secret"}
+	get := func(k string) string { return env[k] }
+	c := &Config{}
+	if c.EmailAuth(get) != "google" || c.EmailClientID(get) != "env-id" || c.EmailClientSecret(get) != "env-secret" || c.EmailTenant(get) != "contoso.com" {
+		t.Error("the environment was not read")
+	}
+	c.Email = Email{Auth: "microsoft", ClientID: "file-id", ClientSecretEnv: "NAMED"}
+	if c.EmailAuth(get) != "microsoft" || c.EmailClientID(get) != "file-id" {
+		t.Error("the file does not win")
+	}
+	if c.EmailClientSecret(get) != "env-secret" { // the variable Talaria always reads comes before the one the file names
+		t.Errorf("secret %q", c.EmailClientSecret(get))
+	}
+	if (&Config{}).EmailAuth(func(string) string { return "" }) != "" {
+		t.Error("an app password mailbox reports an OAuth provider")
+	}
+	if c.hasInlineSecrets() {
+		t.Error("a client ID alone is not a secret")
+	}
+	c.Email.ClientSecret = "inline"
+	if !c.hasInlineSecrets() {
+		t.Error("an inline client secret is not noticed")
+	}
+	var back Email
+	if err := json.Unmarshal([]byte(`{"auth":"google","client_id":"i","client_secret_env":"X","tenant":"t"}`), &back); err != nil || back.Auth != "google" || back.ClientSecretEnv != "X" || back.Tenant != "t" {
+		t.Errorf("%+v %v", back, err)
+	}
+}
