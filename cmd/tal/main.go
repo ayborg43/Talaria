@@ -377,7 +377,11 @@ func (c *cli) connect(args []string, disconnect bool) error {
 	if disconnect {
 		args = append([]string{"disconnect"}, args...)
 	}
-	return runConnect(c.ctx, c.cfg, c.home, args, ask, os.Stdout, realConnectDeps)
+	return runConnect(c.ctx, c.cfg, c.home, args, ask, os.Stdout, func(noBrowser bool) connectDeps {
+		d := realConnectDeps(noBrowser)
+		d.save = func(cfg *config.Config) error { return config.Write(c.cfgPath, cfg) }
+		return d
+	})
 }
 
 func (c *cli) runCalendarCmd(args []string) error {

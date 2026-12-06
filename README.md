@@ -805,6 +805,22 @@ say it signs in:
 ./tal disconnect mail             # tells the service to forget the sign-in, and removes it
 ```
 
+**Notion and Linear are built in.** Their MCP servers are known by name, so there is no entry to write: `./tal connect notion` (or
+`linear`) signs in through your browser, and once that has worked adds the server to the config file with `"permissions": "reads"`:
+searching and reading run on their own, and anything that creates or changes a page, issue or comment asks first, with no Always button
+for what sends, posts or deletes. Nothing is written to the config file if the sign-in does not finish, and a server of that name already
+in your config is used as it is, never replaced. Both register Talaria themselves, so there is no client to create. `./tal connect`
+lists them as "not set up" until then, and `./tal disconnect notion` signs out as for any other server.
+
+- **Notion** (`https://mcp.notion.com/mcp`): it works with what you can see in the workspace you choose on the consent screen, and only
+  members can connect, not guests. Business and Enterprise workspaces can also issue an MCP token instead of a browser sign-in; that is
+  a fixed header, not OAuth, so write the server by hand with `"headers": {"Authorization": "Bearer ${NOTION_MCP_TOKEN}"}` and no `oauth`.
+- **Linear** (`https://mcp.linear.app/mcp`): for a connection that cannot write at all, set the entry's `url` to
+  `https://mcp.linear.app/mcp/readonly`, which offers only read tools. A Linear API key can be used the same way, as a bearer header.
+- Anything either service returns is outside content to the model, like any MCP server's: after reading it, calls that could send
+  something out ask first. Neither service has been tried here with a real account: the sign-in and the entry it writes are tested
+  against a stand-in server, and the addresses come from the two services' own documentation.
+
 - **Nothing to register by hand in most cases.** Talaria finds the service's authorization server from the MCP server
   (RFC 9728 and 8414), registers itself there as a public client (RFC 7591), and signs in with the authorization-code flow and
   PKCE, over a loopback address on this machine (RFC 8252). A service that gave you a client instead is named under `oauth`:

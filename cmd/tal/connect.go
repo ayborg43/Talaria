@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -39,6 +40,9 @@ type connectDeps struct {
 	open   func(string) error
 	paste  func(context.Context) (string, error)
 	getenv func(string) string
+	// save writes the config file, for a built-in service (see mcp.Presets) that was not in it yet. Nil means it cannot be
+	// written, and such a service is then refused rather than signed in to and forgotten.
+	save func(*config.Config) error
 }
 
 func realConnectDeps(noBrowser bool) connectDeps {
@@ -89,9 +93,14 @@ func runConnect(ctx context.Context, cfg *config.Config, home string, args []str
 		return listConnections(cfg, home, ask, out)
 	}
 	srv, ok := cfg.MCPServers[name]
+	preset, isPreset := mcp.PresetFor(name)
+	added := false // a built-in service that was not in the config yet: it is written after the sign-in works
+	if !ok && isPreset && !disconnect {
+		srv, ok, added = preset.Server(), true, true
+	}
 	switch {
 	case !ok:
-		return fmt.Errorf("no MCP server named %q (servers: %s)", name, orNone(mapKeys(cfg.MCPServers)))
+		return fmt.Errorf("no MCP server named %q (servers: %s; built in: %s)", name, orNone(mapKeys(cfg.MCPServers)), presetNames())
 	case srv.OAuth == nil:
 		return fmt.Errorf("the MCP server %q does not use OAuth: add \"oauth\": {} to its entry in the config file to sign in to it", name)
 	}
@@ -140,6 +149,9 @@ func runConnect(ctx context.Context, cfg *config.Config, home string, args []str
 		return err
 	}
 	fmt.Fprintf(out, "\nsigned in to %s.\n", name)
+	if added {
+		keepPreset(cfg, name, srv, d, out)
+	}
 
 	// Prove it works, and show what the service offers and what will ask first.
 	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -163,13 +175,23 @@ func runConnect(ctx context.Context, cfg *config.Config, home string, args []str
 	if srv.Permissions == "" || srv.Permissions == mcp.PermAsk {
 		fmt.Fprintf(out, "Every call asks, which is the default. To let reads run on their own, set \"permissions\": %q on this server (see `tal mcp list` for what each tool is taken to do).\n", mcp.PermReads)
 	}
+	if isPreset {
+		fmt.Fprintln(out, preset.Note)
+	}
 	return nil
 }
 
 func listConnections(cfg *config.Config, home string, ask prompter, out io.Writer) error {
 	names := oauthServers(cfg)
+	var offered []mcp.Preset // built in, and not in the config yet
+	for _, p := range mcp.Presets() {
+		if _, set := cfg.MCPServers[p.Name]; !set {
+			offered = append(offered, p)
+		}
+	}
 	if len(names) == 0 {
-		fmt.Fprintln(out, "no MCP server signs in with OAuth: add \"oauth\": {} to a server with a url in the config file, then run: tal connect NAME")
+		fmt.Fprintln(out, "no MCP server signs in with OAuth yet: add \"oauth\": {} to a server with a url in the config file, then run: tal connect NAME")
+		listOffered(out, offered)
 		return nil
 	}
 	v, err := openVault(cfg, home, ask, nil)
@@ -191,7 +213,42 @@ func listConnections(cfg *config.Config, home string, ask prompter, out io.Write
 		}
 		fmt.Fprintf(out, "%-16s %s  (%s)\n", n, state, cfg.MCPServers[n].URL)
 	}
+	listOffered(out, offered)
 	return nil
+}
+
+// listOffered says which built-in services can be set up by name.
+func listOffered(out io.Writer, offered []mcp.Preset) {
+	for _, p := range offered {
+		fmt.Fprintf(out, "%-16s not set up: `tal connect %s` adds it and signs in  (%s)\n", p.Name, p.Name, p.URL)
+	}
+}
+
+func presetNames() string {
+	var names []string
+	for _, p := range mcp.Presets() {
+		names = append(names, p.Name)
+	}
+	return strings.Join(names, ", ")
+}
+
+// keepPreset writes a built-in service into the config file once signing in to it has worked, so the gateway and
+// every later run start it. If the file cannot be written the sign-in is kept, and the entry is printed to add by hand.
+func keepPreset(cfg *config.Config, name string, srv mcp.Server, d connectDeps, out io.Writer) {
+	if cfg.MCPServers == nil {
+		cfg.MCPServers = map[string]mcp.Server{}
+	}
+	cfg.MCPServers[name] = srv
+	if d.save != nil {
+		err := d.save(cfg)
+		if err == nil {
+			fmt.Fprintf(out, "added %q (%s) to the config file, reading only on its own: set \"permissions\" to change that.\n", name, srv.URL)
+			return
+		}
+		fmt.Fprintf(out, "the sign-in is kept, but the config file could not be written (%v).\n", err)
+	}
+	entry, _ := json.Marshal(map[string]mcp.Server{name: srv})
+	fmt.Fprintf(out, "add this under \"mcp_servers\" in the config file, so it is used: %s\n", entry)
 }
 
 func mapKeys(m map[string]mcp.Server) []string {
