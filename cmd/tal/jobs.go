@@ -104,20 +104,20 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 		named = &a
 	}
 	var backend *chat.Backend
-	profile, routine := j.Profile, false
+	profile, routineWork := j.Profile, false
 	if profile == "" && j.Kind == "" && r.routine != nil { // a plain scheduled prompt that names no model: routine work
 		profile = r.routine()
-		routine = profile != ""
+		routineWork = profile != ""
 	}
 	if profile == "" && named != nil && named.Profile != "" { // the saved agent's own model, like the chat would use it
-		profile, routine = named.Profile, true // if it cannot be opened just now, the chat's own does the work
+		profile, routineWork = named.Profile, true // if it cannot be opened just now, the chat's own does the work
 	}
 	if profile != "" {
 		b, err := r.backend(profile)
 		switch {
 		case err == nil:
 			backend = &b
-		case !routine: // a model the job itself names must work, or it says so
+		case !routineWork: // a model the job itself names must work, or it says so
 			return "", fmt.Errorf("this job runs on the %q model profile, which cannot be used: %w", profile, err)
 		}
 		// a routine model that cannot be opened (no key, removed) is not the job's own choice: it runs on the chat's model
@@ -176,7 +176,17 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 	if env != nil {
 		r.rt.UseEnvironment(a, env)
 	}
+	pending := 0
+	if j.Routine != "" && r.routines != nil {
+		routine.RegisterTools(a.Tools, r.routines, j.Routine) // it may suggest a fix to a step; the owner decides
+		pending = r.routines.Pending(j.Routine)
+	}
 	reply, err := r.runRecorded(ctx, a, j, prompt)
+	if j.Routine != "" && r.routines != nil && err == nil {
+		if n := r.routines.Pending(j.Routine) - pending; n > 0 {
+			reply += fmt.Sprintf("\n\nI did %d step(s) differently from how they were recorded. I have not changed the routine: `tal routines` shows what I would change, for you to accept or drop.", n)
+		}
+	}
 	if err != nil && a.Acted() {
 		// It had already done something. The scheduler tries a failed one-shot again; this one it must not.
 		return reply, cron.Acted(err)

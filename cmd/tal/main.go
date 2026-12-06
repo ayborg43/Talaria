@@ -11,6 +11,7 @@
 //	tal policy        permission rules and "always allow" choices (also: policy forget <chat|all>)
 //	tal connect       sign in to an MCP server that uses OAuth (also: connect NAME, disconnect NAME)
 //	tal memory        what the notes hold and what changed (also: memory undo ID, memory import [FILE])
+//	tal routines      your recorded routines and the fixes a run suggested (also: routines accept ID FIX, routines dismiss ID FIX)
 //	tal vault         saved logins the agent can use without seeing them (init, add, list, remove, passwd)
 //	tal workspace     set up the persistent workspace with a browser (up, down, status, shell, remove)
 //	tal env           list execution environments (also: check [name]); -env picks one to run in
@@ -132,6 +133,7 @@ var commands = []command{
 	{name: "disconnect", needsConfig: true, run: (*cli).runDisconnectCmd},
 	{name: "digest", hint: "digest [hours]", needsConfig: true, run: (*cli).runDigestCmd},
 	{name: "memory", hint: "memory [days]", needsConfig: true, run: (*cli).runMemoryCmd},
+	{name: "routines", hint: "routines", needsConfig: true, run: (*cli).runRoutinesCmd},
 	{name: "export", hint: "export", needsConfig: true, run: (*cli).runExportCmd},
 	{name: "usage", hint: "usage [days]", needsConfig: true, run: (*cli).runUsageCmd},
 	{name: "backup", hint: "backup", needsConfig: true, run: (*cli).runBackupCmd},
