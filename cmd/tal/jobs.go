@@ -165,6 +165,14 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 	if j.Untrusted {
 		a.MarkUntrusted() // what it was handed came from outside
 	}
+	// A card that runs after others is handed what they reported, read now so a rerun gets their latest. It is other
+	// agents' work, perhaps from pages they read, so the run starts as one that has read outside text.
+	if j.Card != "" && j.Kind == cron.KindTask && r.rt.Cards() != nil {
+		if earlier := r.rt.Cards().EarlierReports(j.Card); earlier != "" {
+			prompt += "\n\n" + earlier
+			a.MarkUntrusted()
+		}
+	}
 	a.RefuseRisky = j.Routine != "" // a routine clicks and types as shown, but never deletes or posts
 	if named != nil && named.ReadOnly {
 		a.ReadOnly = true // a look-only agent gets nothing that needs approval, whatever the card allowed

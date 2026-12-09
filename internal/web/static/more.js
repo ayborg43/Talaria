@@ -2601,7 +2601,7 @@ function paneSpeak() {
 // to Ready starts it as a background task (when it has an agent); it sits in Running while the task works and lands in
 // Review with what the task reported. Nothing starts by itself: only you, or the agent with your OK, move a card to Ready.
 // draft is what is typed in the add box, kept across redraws: the screen refreshes itself while work is going on.
-const BOARD = { on: false, cards: [], agents: [], columns: ['backlog', 'ready', 'running', 'review', 'done'], main: 'main', draft: { title: '', agent: '' } };
+const BOARD = { on: false, cards: [], agents: [], waits: {}, maxAfter: 5, columns: ['backlog', 'ready', 'running', 'review', 'done'], main: 'main', draft: { title: '', agent: '' } };
 const BOARD_NAMES = { backlog: 'Backlog', ready: 'Ready', running: 'Running', review: 'Review', done: 'Done' };
 const BOARD_NOTE = {
   backlog: 'Ideas and to-dos. Nothing here does anything yet.',
@@ -2611,7 +2611,8 @@ const BOARD_NOTE = {
   done: 'Looked at and closed.',
 };
 function boardTake(d) {
-  BOARD.on = !!d.available; BOARD.cards = d.cards || []; BOARD.agents = d.agents || [];
+  BOARD.on = !!d.available; BOARD.cards = d.cards || []; BOARD.agents = d.agents || []; BOARD.waits = d.waits || {};
+  if (d.max_after) BOARD.maxAfter = d.max_after;
   if (d.columns) BOARD.columns = d.columns;
   if (d.main) BOARD.main = d.main;
 }
@@ -2631,12 +2632,26 @@ function boardAgentSelect(value) {
   sel.value = BOARD.agents.includes(value) || value === BOARD.main ? value : '';
   return sel;
 }
+// The cards c runs after, as they are on the board now.
+function boardBefore(c) { return (c.after || []).map((id) => BOARD.cards.find((o) => o.id === id)).filter(Boolean); }
+// Which cards c may be set to run after: any other card except those that already run after c, which would be a loop.
+function boardAfterChoices(c) {
+  const later = new Set();
+  if (c && c.id) {
+    let grew = true; later.add(c.id);
+    while (grew) { grew = false; for (const o of BOARD.cards) if (!later.has(o.id) && (o.after || []).some((id) => later.has(id))) { later.add(o.id); grew = true; } }
+  }
+  const chosen = new Set((c && c.after) || []);
+  return BOARD.cards.filter((o) => !later.has(o.id) && (o.column !== 'done' || chosen.has(o.id)));
+}
 function boardLine(text, n) { const s = String(text || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 
 function boardCard(c) {
   const chips = [h('span', { class: 'kchip' + (c.agent ? '' : ' quiet'), text: boardAgentLabel(c.agent) })];
   if (c.allow_risky) chips.push(h('span', { class: 'kchip warn', title: 'Its task may use tools that normally ask you first', text: 'may act freely' }));
-  if (c.status) chips.push(h('span', { class: 'kchip ' + (c.status === 'failed' ? 'bad' : 'quiet'), text: { failed: 'failed', cancelled: 'stopped', lost: 'lost' }[c.status] || c.status }));
+  if (c.status) chips.push(h('span', { class: 'kchip ' + (c.status === 'failed' || c.status === 'blocked' ? 'bad' : 'quiet'), text: { failed: 'failed', cancelled: 'stopped', lost: 'lost', blocked: 'blocked' }[c.status] || c.status }));
+  const before = boardBefore(c);
+  if (before.length) chips.push(h('span', { class: 'kchip quiet', title: 'Runs after ' + before.map((o) => '“' + o.title + '”').join(', ') + ', and is handed what they reported', text: 'after ' + (before.length === 1 ? boardLine(before[0].title, 28) : before.length + ' cards') }));
   const btn = (label, onclick, cls) => h('button', { class: 'btn small' + (cls ? ' ' + cls : ''), type: 'button', text: label, onclick });
   const acts = [];
   const start = () => (c.agent ? boardAct({ action: 'move', id: c.id, column: 'ready' }, 'Started: it runs as a background task.') : openCardForm(c, 'Pick who should do this, then start it.'));
@@ -2650,7 +2665,8 @@ function boardCard(c) {
     acts.push(btn('Done', () => boardAct({ action: 'move', id: c.id, column: 'done' }), 'primary'), btn('Run again', () => boardAct({ action: 'move', id: c.id, column: 'ready' }, 'Started again.')));
   }
   if (c.column === 'done') acts.push(btn('Run again', () => boardAct({ action: 'move', id: c.id, column: 'ready' }, 'Started again.')));
-  const note = c.column === 'ready' && !c.agent ? 'Waiting for you to pick who does it.' : c.column === 'running' ? 'Working…' : (c.column === 'review' || c.column === 'done') && c.result ? boardLine(c.result, 160) : '';
+  const waits = BOARD.waits[c.id] || [];
+  const note = c.column === 'ready' && !c.agent ? 'Waiting for you to pick who does it.' : c.column === 'ready' && waits.length ? 'Waits for ' + waits.map((t) => '“' + boardLine(t, 40) + '”').join(', ') + ' to finish.' : c.column === 'running' ? 'Working…' : (c.column === 'review' || c.column === 'done') && c.result ? boardLine(c.result, 160) : '';
   return h('div', { class: 'kcard ' + c.column + (c.status === 'failed' ? ' failed' : '') },
     h('button', { type: 'button', class: 'ktitle', title: 'Open', onclick: () => openCardForm(c) }, c.title),
     h('div', { class: 'kchips' }, chips),
@@ -2695,8 +2711,19 @@ function openCardForm(c, hint) {
   const who = boardAgentSelect(c.agent);
   const risky = h('input', { type: 'checkbox' });
   title.value = c.title; text.value = c.body || ''; risky.checked = !!c.allow_risky;
+  const picks = new Set(c.after || []);
+  const choices = boardAfterChoices(c);
+  const afterBoxes = choices.map((o) => {
+    const box = h('input', { type: 'checkbox' });
+    box.checked = picks.has(o.id); box.disabled = running;
+    box.addEventListener('change', () => {
+      if (box.checked && picks.size >= BOARD.maxAfter) { box.checked = false; toast('A card can run after at most ' + BOARD.maxAfter + ' others.'); return; }
+      if (box.checked) picks.add(o.id); else picks.delete(o.id);
+    });
+    return h('label', { class: 'check' }, box, ' ' + o.title, h('small', { text: ' · ' + (BOARD_NAMES[o.column] || o.column) + ' · ' + boardAgentLabel(o.agent) }));
+  });
   if (running) for (const el of [title, text, who, risky]) el.disabled = true;
-  const edits = () => ({ id: c.id, title: title.value, body: text.value, agent: who.value, allow_risky: risky.checked });
+  const edits = () => ({ id: c.id, title: title.value, body: text.value, agent: who.value, allow_risky: risky.checked, after: [...picks] });
   const save = async (after) => {
     const d = await boardAct({ action: 'edit', ...edits() });
     if (d && after) after(); else if (d) { toast('Saved.'); closePanel(); }
@@ -2729,6 +2756,9 @@ function openCardForm(c, hint) {
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Detail' }), text),
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Who does it' }), who),
     h('label', { class: 'check' }, risky, ' Let its task use tools that normally ask you first (send, change, delete). It cannot ask you while it works.'),
+    afterBoxes.length ? h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Runs after' }),
+      h('div', { class: 'field-note', text: 'It waits until these have finished, and its task is handed what they reported. If one of them fails, it does not start. Starting this card also starts those still in the backlog.' }),
+      h('div', { class: 'after-list' }, afterBoxes)) : null,
     running ? h('div', { class: 'field-note', text: 'It is running, so this is read-only. Stop it to change the card.' }) : null,
     h('div', { class: 'btn-row' }, acts))];
   if ((c.column === 'review' || c.column === 'done') && c.result) out.push(h('div', { class: 'card' }, h('h2', null, c.status === 'failed' ? 'What went wrong' : 'What it reported'), h('div', { class: 'run-result' }, markdown(c.result))));

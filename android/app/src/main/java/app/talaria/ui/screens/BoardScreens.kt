@@ -128,7 +128,7 @@ internal fun BoardTab(repo: Repo, onWatch: (String) -> Unit, onOpenCard: (CardDt
                             Text(columnNotes[col].orEmpty(), Modifier.padding(horizontal = 4.dp, vertical = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else items(cards, key = { it.id }) { c ->
                             CardRow(
-                                c, b.main, onOpen = { onOpenCard(c) },
+                                c, b.main, b.waits[c.id].orEmpty(), b.cards.filter { it.id in c.after }.map { it.title }, onOpen = { onOpenCard(c) },
                                 onStart = { if (c.agent.isBlank()) onOpenCard(c) else move(c, "ready", "Started: it runs as a background task.") },
                                 onBack = { move(c, "backlog") },
                                 onStop = { act(buildJsonObject { put("action", "stop"); put("id", c.id) }, "Stopping it.") },
@@ -149,7 +149,7 @@ internal fun BoardTab(repo: Repo, onWatch: (String) -> Unit, onOpenCard: (CardDt
 
 @Composable
 private fun CardRow(
-    c: CardDto, main: String, onOpen: () -> Unit, onStart: () -> Unit, onBack: () -> Unit, onStop: () -> Unit, onWatch: () -> Unit, onDone: () -> Unit, onAgain: () -> Unit,
+    c: CardDto, main: String, waits: List<String>, before: List<String>, onOpen: () -> Unit, onStart: () -> Unit, onBack: () -> Unit, onStop: () -> Unit, onWatch: () -> Unit, onDone: () -> Unit, onAgain: () -> Unit,
 ) {
     val running = c.column == "running"
     Panel(
@@ -163,10 +163,15 @@ private fun CardRow(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Pill(agentLabel(c.agent, main), if (c.agent.isBlank()) Tone.Neutral else Tone.Info)
                 if (c.allow_risky) Pill("may act freely", Tone.Brass)
-                when (c.status) { "failed" -> Pill("failed", Tone.Bad); "cancelled" -> Pill("stopped"); "lost" -> Pill("lost") }
+                when (c.status) { "failed" -> Pill("failed", Tone.Bad); "blocked" -> Pill("blocked", Tone.Bad); "cancelled" -> Pill("stopped"); "lost" -> Pill("lost") }
+            }
+            if (before.isNotEmpty()) {
+                Gap(6.dp)
+                Text("After " + before.joinToString(", ") { "“$it”" }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             val line = when {
                 c.column == "ready" && c.agent.isBlank() -> "Waiting for you to pick who does it."
+                c.column == "ready" && waits.isNotEmpty() -> "Waits for " + waits.joinToString(", ") { "“$it”" } + " to finish."
                 running -> "Working…"
                 (c.column == "review" || c.column == "done") && c.result.isNotBlank() -> c.result.replace(Regex("\\s+"), " ").trim()
                 else -> ""
@@ -201,6 +206,7 @@ fun CardFormScreen(repo: Repo, card: CardDto?, onDone: () -> Unit, onWatch: (Str
     var body by remember { mutableStateOf(card?.body.orEmpty()) }
     var agent by remember { mutableStateOf(card?.agent.orEmpty()) }
     var risky by remember { mutableStateOf(card?.allow_risky ?: false) }
+    var after by remember { mutableStateOf(card?.after.orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
@@ -214,9 +220,15 @@ fun CardFormScreen(repo: Repo, card: CardDto?, onDone: () -> Unit, onWatch: (Str
         scope.launch { try { block(); onDone() } catch (e: Exception) { error = e.message }; busy = false }
     }
     suspend fun post(vararg pairs: Pair<String, Any>) = repo.api.postJson("/api/board", buildJsonObject {
-        pairs.forEach { (k, v) -> when (v) { is Boolean -> put(k, v); else -> put(k, v.toString()) } }
+        pairs.forEach { (k, v) ->
+            when (v) {
+                is Boolean -> put(k, v)
+                is List<*> -> put(k, kotlinx.serialization.json.JsonArray(v.map { kotlinx.serialization.json.JsonPrimitive(it.toString()) }))
+                else -> put(k, v.toString())
+            }
+        }
     })
-    suspend fun saveEdit() { post("action" to "edit", "id" to card!!.id, "title" to title.trim(), "body" to body.trim(), "agent" to agent, "allow_risky" to risky) }
+    suspend fun saveEdit() { post("action" to "edit", "id" to card!!.id, "title" to title.trim(), "body" to body.trim(), "agent" to agent, "allow_risky" to risky, "after" to after) }
 
     Column(modifier.fillMaxSize()) {
         TopAppBar(
@@ -252,18 +264,48 @@ fun CardFormScreen(repo: Repo, card: CardDto?, onDone: () -> Unit, onWatch: (Str
                 }
                 Switch(risky, null, modifier = Modifier.padding(start = 12.dp))
             }
+            // Any other card may come first, except one that already runs after this one (that would be a loop).
+            val allCards = meta.value?.cards.orEmpty()
+            val later = remember(allCards, card?.id) {
+                val set = mutableSetOf<String>()
+                if (card != null) {
+                    set += card.id
+                    var grew = true
+                    while (grew) { grew = false; for (o in allCards) if (o.id !in set && o.after.any { it in set }) { set += o.id; grew = true } }
+                }
+                set
+            }
+            val choices = allCards.filter { it.id !in later && (it.column != "done" || it.id in after) }
+            if (choices.isNotEmpty()) {
+                Gap(16.dp)
+                Text("Runs after", style = MaterialTheme.typography.labelLarge)
+                Gap(4.dp)
+                Text("It waits until these have finished, and its task is handed what they reported. If one of them fails, it does not start. Starting this card also starts those still in the backlog.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Gap(8.dp)
+                val maxAfter = meta.value?.max_after ?: 5
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    choices.forEach { o ->
+                        val on = o.id in after
+                        FilterChip(
+                            selected = on, enabled = !running && (on || after.size < maxAfter),
+                            onClick = { after = if (on) after - o.id else after + o.id },
+                            label = { Text(o.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        )
+                    }
+                }
+            }
             if (running) { Gap(12.dp); Text("It is running, so this is read-only. Stop it to change the card.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             error?.let { Gap(12.dp); ErrorNote(it) }
             Gap(20.dp)
 
             if (card == null) {
                 Button(
-                    onClick = { go { post("action" to "add", "title" to title.trim(), "body" to body.trim(), "agent" to agent, "allow_risky" to risky, "column" to "backlog") } },
+                    onClick = { go { post("action" to "add", "title" to title.trim(), "body" to body.trim(), "agent" to agent, "allow_risky" to risky, "after" to after, "column" to "backlog") } },
                     enabled = title.isNotBlank() && !busy, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 ) { Text("Add to backlog") }
                 Gap(8.dp)
                 SecondaryButton(
-                    onClick = { go { post("action" to "add", "title" to title.trim(), "body" to body.trim(), "agent" to agent, "allow_risky" to risky, "column" to "ready") } },
+                    onClick = { go { post("action" to "add", "title" to title.trim(), "body" to body.trim(), "agent" to agent, "allow_risky" to risky, "after" to after, "column" to "ready") } },
                     enabled = title.isNotBlank() && agent.isNotBlank() && !busy, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 ) { Text("Add and start") }
             } else if (running) {

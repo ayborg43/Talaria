@@ -69,7 +69,7 @@ func CanonicalAgent(name string, saved []string) string {
 func RegisterTools(r *tool.Registry, b Binding) {
 	r.Register(tool.Tool{
 		Name:        "kanban_list",
-		Description: "Show the user's board: cards in Backlog, Ready, Running, Review and Done, each with its id, agent and, for a finished one, what it reported. Use it before adding a card, so the same job is not put on twice.",
+		Description: "Show the user's board: cards in Backlog, Ready, Running, Review and Done, each with its id, agent, the cards it runs after and, for a finished one, what it reported. Use it before adding a card, so the same job is not put on twice.",
 		Schema:      json.RawMessage(`{"type":"object","properties":{"column":{"type":"string","enum":["backlog","ready","running","review","done"],"description":"only this column"}}}`),
 		Parallel:    true,
 		Run:         b.list,
@@ -88,13 +88,16 @@ func RegisterTools(r *tool.Registry, b Binding) {
 		Description: "Put a card on the user's board: a piece of work to do. It goes to Backlog unless you say \"ready\", and it does nothing there. " +
 			"A card in Ready with an agent starts as a background task at once (or when there is room), so put it in Ready only when the user has asked for the work to start; you are asked first. " +
 			"The card has no memory of this conversation, so write the title and body so that whoever does it can do it alone. " +
-			"allow_risky lets that task use tools that normally ask first (a task cannot ask anyone), so set it only when the work truly needs them.",
+			"allow_risky lets that task use tools that normally ask first (a task cannot ask anyone), so set it only when the work truly needs them. " +
+			"To pass work from one agent to the next, give after: the ids of cards that must finish first. The card then waits in Ready until they have, and its task is handed what they reported; if one of them fails, this one does not start. " +
+			"Moving the last card of such a chain to Ready also moves the Backlog cards it runs after, so one move starts the chain.",
 		Schema: json.RawMessage(`{"type":"object","properties":{
 			"title":{"type":"string","description":"a short name, at most 120 characters"},
 			"body":{"type":"string","description":"the detail: complete and self-contained"},
 			"column":{"type":"string","enum":["backlog","ready"]},
 			"agent":{"type":"string","description":` + string(helpJSON) + `},
-			"allow_risky":{"type":"boolean"}},
+			"allow_risky":{"type":"boolean"},
+			"after":{"type":"array","items":{"type":"string"},"maxItems":5,"description":"ids of cards on this board that must finish first; their reports are handed to this card's task"}},
 			"required":["title"]}`),
 		NeedsApprovalFor: func(raw json.RawMessage) bool {
 			var a struct {
@@ -105,10 +108,17 @@ func RegisterTools(r *tool.Registry, b Binding) {
 			return strings.EqualFold(a.Column, Ready) || a.AllowRisky
 		},
 		Describe: func(raw json.RawMessage) string {
-			var a struct{ Title, Column, Agent string }
+			var a struct {
+				Title, Column, Agent string
+				After                []string
+			}
 			json.Unmarshal(raw, &a)
 			if strings.EqualFold(a.Column, Ready) {
-				return fmt.Sprintf("put %q on the board as Ready, so it starts as a task (agent: %s)", a.Title, orNobody(a.Agent))
+				d := fmt.Sprintf("put %q on the board as Ready, so it starts as a task (agent: %s)", a.Title, orNobody(a.Agent))
+				if len(a.After) > 0 {
+					d += b.afterNote(a.After)
+				}
+				return d
 			}
 			return fmt.Sprintf("put %q on the board", a.Title)
 		},
@@ -147,7 +157,16 @@ func RegisterTools(r *tool.Registry, b Binding) {
 				}
 			}
 			if strings.EqualFold(a.Column, Ready) {
-				return fmt.Sprintf("move %s to Ready, so it starts as a task", title)
+				d := fmt.Sprintf("move %s to Ready, so it starts as a task", title)
+				if c, err := b.Store.Get(b.Gateway, b.ChatID, a.ID); err == nil && len(c.After) > 0 {
+					d += b.afterNote(c.After)
+					if cards, err := b.Store.Board(b.Gateway, b.ChatID); err == nil {
+						if ahead := BacklogAhead(c, cards); len(ahead) > 0 {
+							d += fmt.Sprintf("; this also moves %s from Backlog to Ready, as this card runs after it", titles(ahead))
+						}
+					}
+				}
+				return d
 			}
 			return fmt.Sprintf("move %s to %s", title, a.Column)
 		},
@@ -161,6 +180,33 @@ func RegisterTools(r *tool.Registry, b Binding) {
 		Risk:          tool.RiskDeletes,
 		Run:           b.remove,
 	})
+}
+
+// afterNote says, for an approval, which cards a card waits for.
+func (b Binding) afterNote(ids []string) string {
+	cards, _ := b.Store.Board(b.Gateway, b.ChatID)
+	var names []Card
+	for _, id := range ids {
+		if c, ok := cards[id]; ok {
+			names = append(names, c)
+		} else {
+			names = append(names, Card{Title: id})
+		}
+	}
+	return ", once " + titles(names) + " has finished, and handed what it reported"
+}
+
+func titles(cards []Card) string {
+	q := make([]string, len(cards))
+	for i, c := range cards {
+		q[i] = fmt.Sprintf("%q", c.Title)
+	}
+	switch len(q) {
+	case 1:
+		return q[0]
+	default:
+		return strings.Join(q[:len(q)-1], ", ") + " and " + q[len(q)-1]
+	}
 }
 
 func orNobody(agent string) string {
@@ -185,6 +231,9 @@ func Line(c Card) string {
 	if c.AllowRisky {
 		b.WriteString(" | may use risky tools")
 	}
+	if len(c.After) > 0 {
+		b.WriteString(" | runs after: " + strings.Join(c.After, ", "))
+	}
 	if c.Status != "" {
 		b.WriteString(" | " + c.Status)
 	}
@@ -198,6 +247,7 @@ func (b Binding) list(_ context.Context, raw json.RawMessage) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	waits := Waits(cards)
 	want := strings.ToLower(strings.TrimSpace(a.Column))
 	if want != "" && !slices.Contains(Columns, want) {
 		return "", fmt.Errorf("there is no column %q: use one of %s", want, strings.Join(Columns, ", "))
@@ -217,6 +267,9 @@ func (b Binding) list(_ context.Context, raw json.RawMessage) (string, error) {
 			}
 			n++
 			out.WriteString("  " + Line(c) + "\n")
+			if w := waits[c.ID]; len(w) > 0 {
+				out.WriteString("    waiting for: " + oneLine(strings.Join(w, "; "), 200) + "\n")
+			}
 			if c.Body != "" && col != Done {
 				out.WriteString("    " + oneLine(c.Body, 200) + "\n")
 			}
@@ -252,6 +305,7 @@ func (b Binding) add(_ context.Context, raw json.RawMessage) (string, error) {
 	var a struct {
 		Title, Body, Column, Agent string
 		AllowRisky                 bool `json:"allow_risky"`
+		After                      []string
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return "", err
@@ -264,7 +318,7 @@ func (b Binding) add(_ context.Context, raw json.RawMessage) (string, error) {
 	if err := ValidAgent(a.Agent, saved); err != nil {
 		return "", err
 	}
-	c, err := b.Store.Add(b.Gateway, b.ChatID, Card{Title: a.Title, Body: a.Body, Column: col, Agent: CanonicalAgent(a.Agent, saved), AllowRisky: a.AllowRisky})
+	c, err := b.Store.Add(b.Gateway, b.ChatID, Card{Title: a.Title, Body: a.Body, Column: col, Agent: CanonicalAgent(a.Agent, saved), AllowRisky: a.AllowRisky, After: a.After})
 	if err != nil {
 		return "", err
 	}
@@ -281,6 +335,13 @@ func startedNote(s *Store, b Binding, c Card) string {
 	}
 	if now, err := s.Get(b.Gateway, b.ChatID, c.ID); err == nil && now.Column == Running {
 		return fmt.Sprintf("card %s is running as a background task; it moves to Review when the task ends", c.ID)
+	}
+	if len(c.After) > 0 {
+		if cards, err := s.Board(b.Gateway, b.ChatID); err == nil {
+			if w := GateOf(c, cards).Waiting; len(w) > 0 {
+				return fmt.Sprintf("card %s is Ready; it starts once %s has finished, and is handed what it reported", c.ID, titles(w))
+			}
+		}
 	}
 	return fmt.Sprintf("card %s is Ready; it starts as soon as there is room (at most 3 tasks run at once)", c.ID)
 }

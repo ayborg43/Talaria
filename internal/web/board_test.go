@@ -195,3 +195,39 @@ func TestBoardIsPerChat(t *testing.T) {
 		t.Fatalf("the board showed another chat's cards: %+v", v.Cards)
 	}
 }
+
+func TestBoardCardsRunAfterOthers(t *testing.T) {
+	r, _, _ := boardRig(t)
+	_, v := r.board("POST", map[string]any{"action": "add", "title": "Research"})
+	a := v.Card
+	code, v := r.board("POST", map[string]any{"action": "add", "title": "Write", "agent": "main", "after": []string{a}})
+	if code != 200 {
+		t.Fatalf("%d %+v", code, v)
+	}
+	b := v.Card
+	if code, v = r.board("POST", map[string]any{"action": "edit", "id": a, "after": []string{b}}); code != 400 || !strings.Contains(v.Error, "already runs after") {
+		t.Fatalf("a loop: %d %+v", code, v)
+	}
+	// An edit that does not mention after keeps it.
+	r.board("POST", map[string]any{"action": "edit", "id": b, "title": "Write it up"})
+	resp, body := r.do("POST", "/api/board", map[string]any{"action": "move", "id": b, "column": "ready"})
+	if resp.StatusCode != 200 {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	var st struct {
+		Cards []kanban.Card       `json:"cards"`
+		Waits map[string][]string `json:"waits"`
+	}
+	json.Unmarshal(body, &st)
+	for _, c := range st.Cards {
+		if c.ID == a && c.Column != kanban.Ready {
+			t.Fatalf("starting Write did not start Research: %+v", c)
+		}
+		if c.ID == b && (len(c.After) != 1 || c.After[0] != a) {
+			t.Fatalf("Write lost its after: %+v", c)
+		}
+	}
+	if w := st.Waits[b]; len(w) != 1 || w[0] != "Research" {
+		t.Fatalf("waits = %v", st.Waits)
+	}
+}

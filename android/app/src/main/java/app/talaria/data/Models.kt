@@ -157,12 +157,16 @@ data class PersonasDto(
 data class CardDto(
     val id: String = "", val title: String = "", val body: String = "", val column: String = "backlog",
     val agent: String = "", val allow_risky: Boolean = false, val job: String = "", val status: String = "", val result: String = "",
+    /** The cards this one runs after: it waits for them and its task is handed what they reported. */
+    val after: List<String> = emptyList(),
 )
 
 @Serializable
 data class BoardDto(
     val available: Boolean = false, val columns: List<String> = emptyList(), val cards: List<CardDto> = emptyList(),
     val agents: List<String> = emptyList(), val main: String = "main", val card: String = "",
+    /** For each Ready card held back by cards it runs after, their titles. */
+    val waits: Map<String, List<String>> = emptyMap(), val max_after: Int = 5,
 )
 
 @Serializable data class AgendaItem(val title: String = "", val start: String = "", val end: String = "", val allDay: Boolean = false, val where: String = "", val calendar: String = "")

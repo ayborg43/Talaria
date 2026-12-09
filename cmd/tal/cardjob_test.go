@@ -9,6 +9,7 @@ import (
 	"talaria/internal/app"
 	"talaria/internal/cron"
 	"talaria/internal/execenv"
+	"talaria/internal/kanban"
 	"talaria/internal/persona"
 )
 
@@ -62,5 +63,24 @@ func TestACardsTaskWhoseAgentWasRemovedFailsInsteadOfRunningAsSomethingElse(t *t
 	}
 	if model.calls() != 0 {
 		t.Fatal("the model was called for a card whose agent no longer exists")
+	}
+}
+
+func TestACardsTaskIsHandedWhatEarlierCardsReported(t *testing.T) {
+	home := t.TempDir()
+	model := &spy{reply: "written"}
+	cards := &kanban.Store{Path: filepath.Join(home, "sessions.db")}
+	rt := app.Open(app.Config{Home: home, Provider: model, Model: "m", Env: execenv.Local{}, Cards: cards})
+	t.Cleanup(rt.Close)
+	a, _ := cards.Add("web", 1, kanban.Card{Title: "Research flights", Agent: kanban.Main, Column: kanban.Ready})
+	b, _ := cards.Add("web", 1, kanban.Card{Title: "Write it up", Agent: kanban.Main, After: []string{a.ID}})
+	cards.Claim(a.ID)
+	cards.Finish(a.ID, "ja", "", "ABC 10:00 is cheapest")
+	r := &jobRunner{rt: rt, allowed: map[int64]bool{1: true}, agents: &persona.Store{Path: filepath.Join(home, "agents.json")}}
+	if _, err := r.run(context.Background(), cron.Job{ID: "jb", Kind: cron.KindTask, Prompt: "Card: write it up", Gateway: "web", ChatID: 1, Card: b.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if len(model.user) == 0 || !strings.Contains(model.user[0], "Card: write it up") || !strings.Contains(model.user[0], "ABC 10:00 is cheapest") {
+		t.Fatalf("the task was not handed the earlier report: %q", model.user)
 	}
 }

@@ -597,6 +597,7 @@ b,strong{font-weight:600}
 .checks{display:flex;gap:18px;flex-wrap:wrap;padding:4px 0 2px}
 .check{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink2)}
 .check input{width:18px;height:18px;accent-color:var(--brass)}
+.after-list{display:grid;gap:8px;max-height:240px;overflow:auto;margin-top:6px}.after-list small{color:var(--muted)}
 .steps{margin:6px 0 0;padding-left:20px;font-size:13.5px;color:var(--ink2)}.steps li+li{margin-top:4px}
 .foot{text-align:center;font-family:var(--mono);font-size:11px;color:var(--faint);padding:8px 0}
 

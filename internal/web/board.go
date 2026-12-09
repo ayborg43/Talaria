@@ -44,7 +44,7 @@ func (s *Server) boardState() (map[string]any, error) {
 		}
 	}
 	return map[string]any{"available": true, "columns": kanban.Columns, "cards": cards, "agents": s.savedAgentNames(),
-		"main": kanban.Main, "max_cards": kanban.MaxCards}, nil
+		"main": kanban.Main, "max_cards": kanban.MaxCards, "max_after": kanban.MaxAfter, "waits": kanban.Waits(cards)}, nil
 }
 
 // boardGet is the board: every card in its column, and the agents a card can be given.
@@ -79,6 +79,8 @@ func (s *Server) boardPost(w http.ResponseWriter, r *http.Request) {
 		Column     string  `json:"column"`
 		Agent      *string `json:"agent"`
 		AllowRisky *bool   `json:"allow_risky"`
+		// After is the cards this one runs after; left out, an edit keeps them.
+		After *[]string `json:"after"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -101,6 +103,12 @@ func (s *Server) boardPost(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	agent := func() string { return kanban.CanonicalAgent(str(in.Agent), saved) }
+	after := func() []string {
+		if in.After == nil {
+			return nil
+		}
+		return *in.After
+	}
 	var err error
 	var card kanban.Card
 	switch in.Action {
@@ -110,7 +118,7 @@ func (s *Server) boardPost(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "a new card goes to backlog or ready")
 			return
 		}
-		card, err = s.Cards.Add("web", ChatID, kanban.Card{Title: str(in.Title), Body: str(in.Body), Column: col, Agent: agent(), AllowRisky: in.AllowRisky != nil && *in.AllowRisky})
+		card, err = s.Cards.Add("web", ChatID, kanban.Card{Title: str(in.Title), Body: str(in.Body), Column: col, Agent: agent(), AllowRisky: in.AllowRisky != nil && *in.AllowRisky, After: after()})
 		if err == nil && card.Column == kanban.Ready {
 			s.boardKick()
 		}
@@ -127,6 +135,9 @@ func (s *Server) boardPost(w http.ResponseWriter, r *http.Request) {
 			}
 			if in.AllowRisky != nil {
 				c.AllowRisky = *in.AllowRisky
+			}
+			if in.After != nil {
+				c.After = after()
 			}
 		})
 	case "move":

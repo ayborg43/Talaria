@@ -57,7 +57,8 @@ func (d *Dispatcher) Sweep(gateway string, ctl cron.Control) {
 		d.logf("kanban: %v", err)
 		return
 	}
-	full := map[int64]bool{} // chats that have no room for another task just now
+	full := map[int64]bool{}              // chats that have no room for another task just now
+	boards := map[int64]map[string]Card{} // read once a sweep, and only for chats with a card that waits on others
 	for _, c := range cards {
 		if full[c.ChatID] {
 			continue
@@ -65,6 +66,24 @@ func (d *Dispatcher) Sweep(gateway string, ctl cron.Control) {
 		if c.Agent != Main && (d.Known == nil || !d.Known(c.Agent)) {
 			d.Cards.Settle(c.ID, StatusFailed, fmt.Sprintf("There is no saved agent called %q any more. Pick another one and move the card to Ready again.", c.Agent))
 			continue
+		}
+		if len(c.After) > 0 {
+			board, ok := boards[c.ChatID]
+			if !ok {
+				if board, err = d.Cards.Board(gateway, c.ChatID); err != nil {
+					d.logf("kanban: %v", err)
+					continue
+				}
+				boards[c.ChatID] = board
+			}
+			g := GateOf(c, board)
+			if g.Broken != nil {
+				d.Cards.Settle(c.ID, StatusBlocked, blockedNote(*g.Broken))
+				continue
+			}
+			if len(g.Waiting) > 0 {
+				continue // it starts on a later sweep, once they have finished
+			}
 		}
 		claimed, ok, err := d.Cards.Claim(c.ID)
 		if err != nil || !ok {
@@ -88,6 +107,14 @@ func (d *Dispatcher) Sweep(gateway string, ctl cron.Control) {
 			d.Cards.Settle(claimed.ID, StatusFailed, "It could not be started: "+err.Error())
 		}
 	}
+}
+
+func blockedNote(o Card) string {
+	how := map[string]string{StatusFailed: "failed", StatusCancelled: "was stopped", StatusLost: "was cut off", StatusBlocked: "never started"}[o.Status]
+	if how == "" {
+		how = "did not finish well"
+	}
+	return fmt.Sprintf("It did not start: it runs after %q, which %s. Run that one again (or take it out of this card's list), then move this card to Ready.", o.Title, how)
 }
 
 func jobName(title string) string {
