@@ -12,12 +12,12 @@ import (
 func TestTools(t *testing.T) {
 	s := testStore(t)
 	r := tool.NewRegistry()
-	RegisterTools(r, s, false)
+	RegisterTools(r, s, false, nil)
 	if _, ok := r.Get("project_create"); ok {
 		t.Fatal("work that may not start more work can make projects")
 	}
 	r = tool.NewRegistry()
-	RegisterTools(r, s, true)
+	RegisterTools(r, s, true, nil)
 	mk, _ := r.Get("project_create")
 	if !mk.NeedsApproval || !strings.Contains(mk.Describe(json.RawMessage(`{"name":"Acme","spend_per_day":3}`)), "$3.00 a day") {
 		t.Fatal("making a project does not ask, or does not say the limit")

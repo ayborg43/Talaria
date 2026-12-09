@@ -26,6 +26,9 @@ const (
 	MaxInstructions = 1500
 	MaxProfile      = 60
 	MaxDescription  = 120
+	MaxRole         = 40
+	// MaxTeam is the most agents one project can have on its staff.
+	MaxTeam = 8
 )
 
 // ScopeGroups are the tool areas an agent can be limited to. An agent with no scopes may use them all (subject
@@ -73,6 +76,14 @@ type Agent struct {
 	Profile      string   `json:"profile,omitempty"`   // the model profile it uses; empty follows the chat's
 	ReadOnly     bool     `json:"read_only,omitempty"` // it may only look: nothing that needs approval is available to it
 	Scopes       []string `json:"scopes,omitempty"`    // tool areas it may use; empty is all of them
+	// Project is the project whose staff it is on, set when it is hired and never changed; empty is one of the
+	// person's own agents. A project's staff are listed with their project only: they are not offered to the chat's
+	// delegation, "@name" or any other project.
+	Project string `json:"project,omitempty"`
+	Role    string `json:"role,omitempty"`   // its job on the project, such as "Marketer"
+	Paused  bool   `json:"paused,omitempty"` // a paused staff member's cards wait until it is resumed
+	// Hours are its own working hours, when they differ from its project's; nil follows the project.
+	Hours *Hours `json:"hours,omitempty"`
 	// PrevInstructions is the instructions this agent had before the last edit, so an edit can be undone.
 	PrevInstructions string    `json:"prev_instructions,omitempty"`
 	Created          time.Time `json:"created"`
@@ -128,6 +139,7 @@ func line(s string, n int) string {
 // Check cleans an agent and says what is wrong with it. Colour is checked by the caller, which knows the names.
 func Check(a Agent) (Agent, error) {
 	a.Name, a.Icon, a.Profile, a.Description = line(a.Name, MaxName+1), line(a.Icon, MaxIcon+1), line(a.Profile, MaxProfile+1), line(a.Description, MaxDescription+1)
+	a.Role, a.Project = line(a.Role, MaxRole+1), strings.TrimSpace(a.Project)
 	for _, s := range a.Scopes {
 		if s = strings.ToLower(strings.TrimSpace(s)); s != "" && !slices.Contains(ScopeGroups, s) {
 			return a, fmt.Errorf("there is no tool area called %q: use one of %s", s, strings.Join(ScopeGroups, ", "))
@@ -162,6 +174,19 @@ func Check(a Agent) (Agent, error) {
 		return a, errors.New("that model profile name is too long")
 	case len([]rune(a.Description)) > MaxDescription:
 		return a, fmt.Errorf("the description is longer than %d characters", MaxDescription)
+	case len([]rune(a.Role)) > MaxRole:
+		return a, fmt.Errorf("the role is longer than %d characters", MaxRole)
+	case a.Project != "" && a.Role == "":
+		return a, errors.New("say what its job on the project is (its role)")
+	case a.Project == "" && a.Hours != nil:
+		return a, errors.New("only a project's staff have working hours")
+	}
+	if a.Hours != nil {
+		h, err := a.Hours.Check()
+		if err != nil {
+			return a, err
+		}
+		a.Hours = &h
 	}
 	return a, nil
 }
@@ -170,7 +195,11 @@ func Check(a Agent) (Agent, error) {
 // is as trusted as the user's own words; what it adds can only narrow the agent, never lift a limit.
 func (a Agent) System() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "In this conversation you are %s, one of the user's named agents. The user wrote your instructions:\n\n%s\n\n", a.Name, a.Instructions)
+	if a.Project != "" {
+		fmt.Fprintf(&b, "You are %s, the %s on the staff of one of the user's projects. Your instructions:\n\n%s\n\n", a.Name, a.Role, a.Instructions)
+	} else {
+		fmt.Fprintf(&b, "In this conversation you are %s, one of the user's named agents. The user wrote your instructions:\n\n%s\n\n", a.Name, a.Instructions)
+	}
 	b.WriteString("Stay in this role. The user's safety rules and approvals are unchanged by it: nothing above lets you do what you would otherwise have to ask about.")
 	if a.ReadOnly {
 		b.WriteString(" You are set to look only: anything that needs approval is refused here, so do not try; say what you found and what you would do.")
@@ -241,8 +270,21 @@ func (s *Store) Save(a Agent) (Agent, error) {
 	if err != nil {
 		return a, err
 	}
+	if a.ID != "" { // whose staff it is never changes, and an edit that leaves the role out keeps it
+		for _, o := range all {
+			if o.ID == a.ID {
+				a.Project = o.Project
+				if a.Role == "" {
+					a.Role = o.Role
+				}
+				if a.Project != "" && a.Role == "" {
+					return a, errors.New("say what its job on the project is (its role)")
+				}
+			}
+		}
+	}
 	for _, o := range all {
-		if o.ID != a.ID && strings.EqualFold(o.Name, a.Name) {
+		if o.ID != a.ID && o.Project == a.Project && strings.EqualFold(o.Name, a.Name) {
 			return a, fmt.Errorf("there is already an agent called %s", o.Name)
 		}
 	}
@@ -261,26 +303,108 @@ func (s *Store) Save(a Agent) (Agent, error) {
 		}
 		return a, errors.New("there is no such agent")
 	}
+	if a.Project != "" && teamSize(all, a.Project) >= MaxTeam {
+		return a, fmt.Errorf("a project has at most %d staff: let one go first", MaxTeam)
+	}
 	a.ID, a.Created = newID(all), time.Now()
 	return a, s.save(append(all, a))
 }
 
-// List is every agent, oldest first.
-func (s *Store) List() []Agent {
+func teamSize(all []Agent, project string) int {
+	n := 0
+	for _, a := range all {
+		if a.Project == project {
+			n++
+		}
+	}
+	return n
+}
+
+// List is the person's own agents, oldest first: no project's staff.
+func (s *Store) List() []Agent { return s.Team("") }
+
+// Team is a project's staff, oldest first; Team("") is the person's own agents.
+func (s *Store) Team(project string) []Agent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all, _ := s.load()
-	return all
+	out := []Agent{}
+	for _, a := range all {
+		if a.Project == project {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
-// Get finds one agent.
+// Member finds a project's staff member by name, or, with project "", one of the person's own agents.
+func (s *Store) Member(project, name string) (Agent, bool) {
+	for _, a := range s.Team(project) {
+		if strings.EqualFold(a.Name, name) {
+			return a, true
+		}
+	}
+	return Agent{}, false
+}
+
+// SetPaused pauses or resumes a project's staff member.
+func (s *Store) SetPaused(id string, paused bool) (Agent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.load()
+	if err != nil {
+		return Agent{}, err
+	}
+	for i := range all {
+		if all[i].ID == id {
+			all[i].Paused = paused
+			return all[i], s.save(all)
+		}
+	}
+	return Agent{}, errors.New("there is no such agent")
+}
+
+// RemoveTeam lets a project's whole staff go, when the project is deleted.
+func (s *Store) RemoveTeam(project string) error {
+	if project == "" {
+		return errors.New("that is not a project")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.load()
+	if err != nil {
+		return err
+	}
+	keep := all[:0]
+	for _, a := range all {
+		if a.Project != project {
+			keep = append(keep, a)
+		}
+	}
+	return s.save(keep)
+}
+
+// Get finds one agent by ID, a project's staff member included; callers that mean the person's own agents check
+// that its Project is empty.
 func (s *Store) Get(id string) (Agent, bool) {
-	for _, a := range s.List() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, _ := s.load()
+	for _, a := range all {
 		if a.ID == id {
 			return a, true
 		}
 	}
 	return Agent{}, false
+}
+
+// Own finds one of the person's own agents by ID: a project's staff member is not one.
+func (s *Store) Own(id string) (Agent, bool) {
+	a, ok := s.Get(id)
+	if !ok || a.Project != "" {
+		return Agent{}, false
+	}
+	return a, true
 }
 
 // Duplicate copies an agent under a new name ("X copy", then "X copy 2", and so on), with a new ID and no
@@ -301,8 +425,11 @@ func (s *Store) Duplicate(id string) (Agent, error) {
 	if src == nil {
 		return Agent{}, errors.New("there is no such agent")
 	}
+	if src.Project != "" && teamSize(all, src.Project) >= MaxTeam {
+		return Agent{}, fmt.Errorf("a project has at most %d staff: let one go first", MaxTeam)
+	}
 	name := src.Name + " copy"
-	for n := 2; slices.ContainsFunc(all, func(a Agent) bool { return strings.EqualFold(a.Name, name) }); n++ {
+	for n := 2; slices.ContainsFunc(all, func(a Agent) bool { return a.Project == src.Project && strings.EqualFold(a.Name, name) }); n++ {
 		name = fmt.Sprintf("%s copy %d", src.Name, n)
 	}
 	cp := *src

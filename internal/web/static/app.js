@@ -904,6 +904,7 @@ function route() {
   if (tab === 'projects') loadProjects();
   if (tab === 'settings') { if (S.settings) renderSettings(); loadSettings(); }
   if (tab === 'chat') { S.pinned = true; toBottom(); }
+  if (typeof renderWelcome === 'function') { renderWelcome(); renderGreet(); } // they show only on Chat, so coming back must redraw them
 }
 window.addEventListener('hashchange', route);
 

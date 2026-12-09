@@ -21,6 +21,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go driver, shared with the sessions history
+
+	"talaria/internal/persona"
 )
 
 // Gateway is the chat service projects live on.
@@ -58,9 +60,30 @@ type Project struct {
 	// SpendPerDay is the most its work may cost in a day, in dollars. It is required: work nobody watches needs a limit.
 	SpendPerDay float64 `json:"spend_per_day"`
 	// Running is how many of its tasks may run at once, 1 to MaxRunning.
-	Running int       `json:"running"`
-	Created time.Time `json:"created"`
-	Updated time.Time `json:"updated"`
+	Running int `json:"running"`
+	// Hours are its working hours: its staff plan at the start and report at the end, and their cards run only
+	// within them. Unset (an older project) is persona.DefaultHours.
+	Hours persona.Hours `json:"hours"`
+	// AutoPlan starts its staff's plans without waiting for approval.
+	AutoPlan bool      `json:"auto_plan,omitempty"`
+	Created  time.Time `json:"created"`
+	Updated  time.Time `json:"updated"`
+}
+
+// WorkHours are its hours, or the default when it has none yet.
+func (p Project) WorkHours() persona.Hours {
+	if p.Hours.Start == "" {
+		return persona.DefaultHours
+	}
+	return p.Hours
+}
+
+// HoursOf are a staff member's hours: its own, or its project's.
+func (p Project) HoursOf(a persona.Agent) persona.Hours {
+	if a.Hours != nil {
+		return *a.Hours
+	}
+	return p.WorkHours()
 }
 
 // Folder is the project's folder, relative to the working folder of wherever its tasks run.
@@ -96,6 +119,44 @@ CREATE INDEX IF NOT EXISTS project_feed_at ON project_feed(project, at);
 CREATE TABLE IF NOT EXISTS project_meta(
 	key TEXT PRIMARY KEY,
 	value INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_plans(
+	project TEXT NOT NULL,
+	agent TEXT NOT NULL,
+	day TEXT NOT NULL,
+	status TEXT NOT NULL,
+	why TEXT NOT NULL DEFAULT '',
+	reported INTEGER NOT NULL DEFAULT 0,
+	at INTEGER NOT NULL,
+	PRIMARY KEY(project, agent, day)
+);
+CREATE TABLE IF NOT EXISTS project_journal(
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	project TEXT NOT NULL,
+	agent TEXT NOT NULL,
+	who TEXT NOT NULL,
+	day TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	kind TEXT NOT NULL,
+	text TEXT NOT NULL,
+	done INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS project_journal_day ON project_journal(project, day);
+CREATE TABLE IF NOT EXISTS project_messages(
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	project TEXT NOT NULL,
+	agent TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	text TEXT NOT NULL,
+	team INTEGER NOT NULL DEFAULT 0,
+	read INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS project_messages_to ON project_messages(project, agent, read);
+CREATE TABLE IF NOT EXISTS project_notes(
+	project TEXT NOT NULL,
+	agent TEXT NOT NULL,
+	text TEXT NOT NULL,
+	PRIMARY KEY(project, agent)
 );
 `
 
@@ -153,6 +214,14 @@ func Check(p Project) (Project, error) {
 	if p.Running == 0 {
 		p.Running = 2
 	}
+	if p.Hours.Start == "" && p.Hours.End == "" {
+		p.Hours = persona.DefaultHours
+	}
+	h, err := p.Hours.Check()
+	if err != nil {
+		return p, err
+	}
+	p.Hours = h
 	switch {
 	case p.Name == "":
 		return p, errors.New("a project needs a name")
@@ -392,8 +461,10 @@ func (s *Store) Delete(id string) error {
 	if _, err := tx.Exec(`DELETE FROM projects WHERE id = ?`, p.ID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM project_feed WHERE project = ?`, p.ID); err != nil {
-		return err
+	for _, t := range []string{"project_feed", "project_plans", "project_journal", "project_messages", "project_notes"} {
+		if _, err := tx.Exec(`DELETE FROM `+t+` WHERE project = ?`, p.ID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

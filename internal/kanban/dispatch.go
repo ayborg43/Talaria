@@ -17,9 +17,12 @@ import (
 type Dispatcher struct {
 	Cards *Store
 	Jobs  *cron.Store
-	// Known says whether a saved agent of that name exists now. It is asked at each start, so one removed in the app
-	// stops its cards rather than quietly running them as something else.
-	Known func(name string) bool
+	// Known says whether a saved agent of that name exists now for that chat's board (a project's board has its
+	// own staff). It is asked at each start, so one removed in the app stops its cards rather than quietly running
+	// them as something else.
+	Known func(gateway string, chatID int64, name string) bool
+	// Held says an agent is paused: its cards stay Ready until it is resumed. Nil holds none.
+	Held func(gateway string, chatID int64, name string) bool
 	// Room says how many of a chat's cards may run at once, for a chat that sets its own number (a project, which
 	// may also be paused or past its budget: 0). Nil, or false, leaves only the usual limit of tasks per chat.
 	Room func(gateway string, chatID int64) (int, bool)
@@ -80,9 +83,12 @@ func (d *Dispatcher) Sweep(gateway string, ctl cron.Control) {
 				continue
 			}
 		}
-		if c.Agent != Main && (d.Known == nil || !d.Known(c.Agent)) {
+		if c.Agent != Main && (d.Known == nil || !d.Known(gateway, c.ChatID, c.Agent)) {
 			d.Cards.Settle(c.ID, StatusFailed, fmt.Sprintf("There is no saved agent called %q any more. Pick another one and move the card to Ready again.", c.Agent))
 			continue
+		}
+		if c.Agent != Main && d.Held != nil && d.Held(gateway, c.ChatID, c.Agent) {
+			continue // its agent is paused: it waits in Ready
 		}
 		if len(c.After) > 0 {
 			board, ok := boards[c.ChatID]

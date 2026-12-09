@@ -242,7 +242,7 @@ func newRig(t *testing.T, agents ...string) *rig {
 		jobs:  &cron.Store{Path: filepath.Join(dir, "cron", "jobs.json")},
 		ctl:   &fakeControl{},
 	}
-	r.d = &Dispatcher{Cards: r.cards, Jobs: r.jobs, Known: func(n string) bool {
+	r.d = &Dispatcher{Cards: r.cards, Jobs: r.jobs, Known: func(_ string, _ int64, n string) bool {
 		for _, a := range agents {
 			if strings.EqualFold(a, n) {
 				return true

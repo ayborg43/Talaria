@@ -160,6 +160,7 @@ type Runtime struct {
 	whileAway     func(span time.Duration) string // what Talaria did on its own lately; set by the gateway
 	triggers      *trigger.Store                  // what the phone may tell the agent about; set by the gateway
 	agents        *persona.Store                  // the user's saved agents, for agent_create; set by the gateway
+	staffing      *project.Staffing               // proposes and hires projects' staff; set by the gateway
 	agentProfiles func() []string
 	docs          *docsearch.Index   // search over the person's files and notes; set by the gateway
 	kanban        *kanban.Dispatcher // starts the board's Ready cards as tasks; set by the gateway
@@ -346,6 +347,9 @@ type AgentOptions struct {
 	Tasks cron.Control
 	// Activity, if set, is told when this agent hands work to a subagent, and what each does.
 	Activity activity.Sink
+	// Private keeps the person's own notes and conversation history out: no notes in the prompt, no memory or history
+	// tools. A project's staff work from the project's notes instead.
+	Private bool
 }
 
 // owner names whose conversation this is, for the history: one chat on one service. The command line is
@@ -430,6 +434,12 @@ func (rt *Runtime) SetAgents(s *persona.Store, profiles func() []string) {
 	rt.agents, rt.agentProfiles = s, profiles
 }
 
+// SetStaffing lets the chat hire projects' staff, after the person approves the roster.
+func (rt *Runtime) SetStaffing(st *project.Staffing) { rt.staffing = st }
+
+// Staffing proposes and hires projects' staff; nil when it is not set up.
+func (rt *Runtime) Staffing() *project.Staffing { return rt.staffing }
+
 // SetTriggers lets the agent set up "when this happens on my phone, do that".
 func (rt *Runtime) SetTriggers(s *trigger.Store) { rt.triggers = s }
 
@@ -506,9 +516,13 @@ func (rt *Runtime) NewAgent(o AgentOptions) *agent.Agent {
 		system += "\n\n" + o.ExtraSystem
 	}
 	notesBlock := rt.notes.Prompt()
+	if o.Private {
+		notesBlock = ""
+	}
 	system += fmt.Sprintf("\n\n%s%s", notesBlock, rt.skills.Index())
 
 	ag := &agent.Agent{
+		NoNotes:        o.Private,
 		Provider:       rt.provider,
 		Model:          rt.cfg.Model,
 		Tools:          tools,
@@ -543,7 +557,7 @@ func (rt *Runtime) NewAgent(o AgentOptions) *agent.Agent {
 	// A note changed in this conversation shows in the notes the model reads from its next step on, so a correction
 	// told once is not contradicted by the old note for the rest of the conversation. Only the notes block is
 	// replaced: whatever else was added to the prompt since (a persona's instructions) stays.
-	if t, ok := tools.Get("memory"); ok {
+	if t, ok := tools.Get("memory"); ok && !o.Private {
 		run := t.Run
 		t.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
 			out, err := run(ctx, args)

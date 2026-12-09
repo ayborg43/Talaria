@@ -60,7 +60,9 @@ func (rt *Runtime) baseTools(o AgentOptions, sessions *memory.Sessions, sessionI
 		owner := o.owner()
 		said = func() []string { m, _ := sessions.PersonSaid(owner); return m }
 	}
-	memory.RegisterTools(tools, rt.notes, sessions, sessionID, o.owner(), said)
+	if !o.Private { // a project's staff never see the person's notes or conversations
+		memory.RegisterTools(tools, rt.notes, sessions, sessionID, o.owner(), said)
+	}
 	if o.ChatID != 0 && !o.NoCron {
 		cron.RegisterTools(tools, rt.Cron, o.Gateway, o.ChatID, o.Jobs)
 		if o.Tasks != nil {
@@ -110,8 +112,18 @@ func (rt *Runtime) baseTools(o AgentOptions, sessions *memory.Sessions, sessionI
 	}
 	if o.ChatID != 0 && rt.cfg.Cards != nil {
 		gw, chat, ctl := o.gatewayOrDefault(), o.ChatID, o.Tasks
+		agents := rt.SavedAgentNames
+		if p, ok := rt.cfg.Projects.ByChat(gw, chat); ok && rt.agents != nil { // a project's cards go to its own staff
+			agents = func() []string {
+				var names []string
+				for _, a := range rt.agents.Team(p.ID) {
+					names = append(names, a.Name)
+				}
+				return names
+			}
+		}
 		kanban.RegisterTools(tools, kanban.Binding{
-			Store: rt.cfg.Cards, Gateway: gw, ChatID: chat, Agents: rt.SavedAgentNames,
+			Store: rt.cfg.Cards, Gateway: gw, ChatID: chat, Agents: agents,
 			Kick: func() { rt.kanban.Sweep(gw, ctl) },
 			Stop: func(job string) bool { return ctl != nil && ctl.Cancel(gw, chat, job) },
 			// Work that came from a card, or any other job, only reads the board: it cannot start more work. Nor can a
@@ -122,7 +134,7 @@ func (rt *Runtime) baseTools(o AgentOptions, sessions *memory.Sessions, sessionI
 	if o.ChatID != 0 && rt.cfg.Projects != nil {
 		// Only a person's own chat may make one: work started from a project's board, or any job, only reads them.
 		_, inProject := rt.cfg.Projects.ByChat(o.gatewayOrDefault(), o.ChatID)
-		project.RegisterTools(tools, rt.cfg.Projects, !o.NoCron && !inProject)
+		project.RegisterTools(tools, rt.cfg.Projects, !o.NoCron && !inProject, rt.staffing)
 	}
 	rt.mcp.Register(tools)
 	if rt.cfg.Calendars != nil {
@@ -320,7 +332,12 @@ func (rt *Runtime) follow(ag *agent.Agent, env execenv.Env) {
 	note := environmentNote(env)
 	ag.Context = func() string { return note }
 	if rt.pool != nil {
-		rt.pool.Register(ag, func() string { return joinNonEmpty(note, rt.notes.Prompt()+rt.skills.Index()) })
+		rt.pool.Register(ag, func() string {
+			if ag.NoNotes { // its subagents are kept from the person's notes as it is
+				return joinNonEmpty(note, rt.skills.Index())
+			}
+			return joinNonEmpty(note, rt.notes.Prompt()+rt.skills.Index())
+		})
 	}
 }
 

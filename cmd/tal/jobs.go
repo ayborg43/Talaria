@@ -71,6 +71,8 @@ type jobRunner struct {
 	digest *digestSources
 	// spend holds background work back once a spending limit is reached; nil is no limit.
 	spend *usage.Cap
+	// kick starts what can start on the board now; nil leaves it to the scheduler's next look.
+	kick func()
 }
 
 func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
@@ -114,9 +116,12 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 
 	var named *persona.Agent
 	if j.Agent != "" {
-		a, ok := r.savedAgent(j.Agent)
+		a, ok := r.savedAgent(proj.ID, j.Agent) // a project's work is done by its own staff
 		if !ok {
 			return "", fmt.Errorf("there is no saved agent called %q any more", j.Agent)
+		}
+		if a.Paused {
+			return "", cron.Final(fmt.Errorf("%s is paused: resume them on the project's Team, then start the card again", a.Name))
 		}
 		named = &a
 	}
@@ -148,12 +153,40 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 		env = e
 	}
 
-	prompt, note, final, err := r.prepare(j)
-	if err != nil {
-		return "", err
+	// A project's staff member works from the project: its briefing (the person's unread instructions, and what agents
+	// wrote down), its notes tools, and, in a plan or report session, the prompt written now from the board as it is.
+	var work *project.Workday
+	if inProject && named != nil && named.Project == proj.ID && r.rt.Cards() != nil {
+		work = &project.Workday{Store: r.rt.Projects(), Cards: r.rt.Cards(), Project: proj, Agent: *named, Day: project.DayOf(time.Now()), Kick: r.kick}
+	}
+	if j.Session != "" && work == nil {
+		return "", cron.Final(errors.New("a plan or report session is only for a project's staff"))
+	}
+	var prompt, note, final, written string
+	var err error
+	switch j.Session {
+	case project.SessionPlan:
+		prompt, written = work.PlanPrompt()
+	case project.SessionReport:
+		prompt, written = work.ReportPrompt()
+	default:
+		prompt, note, final, err = r.prepare(j)
+		if err != nil {
+			return "", err
+		}
 	}
 	if final != "" { // there is nothing to run: this is the whole result
 		return final, nil
+	}
+	if work != nil {
+		orders, earlier, err := work.Briefing()
+		if err != nil {
+			return "", err
+		}
+		if orders != "" {
+			prompt = orders + "\n\n" + prompt
+		}
+		written = strings.TrimSpace(earlier + "\n\n" + written)
 	}
 	if named != nil { // it changes how the agent works, never what it may do
 		note += "\n\n" + named.System()
@@ -179,6 +212,8 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 		// Only for the activity log, which says whose job made each call. A job has no
 		// cron tools: it must not schedule more jobs.
 		Origin: "job:" + j.ID, Gateway: j.Gateway, ChatID: j.ChatID, NoCron: true, Activity: r.sink,
+		// A project's work never sees the person's own notes or conversations; its staff keep the project's.
+		Private: inProject,
 		// The morning brief may leave suggestions for the user to start or hide; no other job proposes anything.
 		Suggest: j.Kind == "" && j.Name == briefName,
 	})
@@ -190,6 +225,13 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 	if j.Card != "" && j.Kind == cron.KindTask && r.rt.Cards() != nil {
 		if earlier := r.rt.Cards().EarlierReports(j.Card); earlier != "" {
 			prompt += "\n\n" + earlier
+			a.MarkUntrusted()
+		}
+	}
+	if work != nil {
+		project.RegisterWorkday(a.Tools, *work, j.Session)
+		if written != "" { // what agents wrote is information, perhaps from pages they read
+			prompt += "\n\n" + written
 			a.MarkUntrusted()
 		}
 	}
@@ -227,6 +269,17 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 		pending = r.routines.Pending(j.Routine)
 	}
 	reply, err := r.runRecorded(ctx, a, j, prompt)
+	if work != nil && j.Card != "" { // the journal keeps what each card came to, day by day
+		what := reply
+		if err != nil {
+			what = "It did not finish: " + err.Error()
+		}
+		title := j.Name
+		if c, cerr := r.rt.Cards().Get(project.Gateway, proj.ChatID, j.Card); cerr == nil {
+			title = c.Title
+		}
+		r.rt.Projects().Log(proj.ID, named.ID, named.Name, project.EntryResult, title+": "+what)
+	}
 	if j.Routine != "" && r.routines != nil && err == nil {
 		if n := r.routines.Pending(j.Routine) - pending; n > 0 {
 			reply += fmt.Sprintf("\n\nI did %d step(s) differently from how they were recorded. I have not changed the routine: `tal routines` shows what I would change, for you to accept or drop.", n)
@@ -239,17 +292,12 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 	return reply, err
 }
 
-// savedAgent finds one of the user's saved agents by name.
-func (r *jobRunner) savedAgent(name string) (persona.Agent, bool) {
+// savedAgent finds one of a project's staff by name, or, with project "", one of the user's own saved agents.
+func (r *jobRunner) savedAgent(project, name string) (persona.Agent, bool) {
 	if r.agents == nil {
 		return persona.Agent{}, false
 	}
-	for _, a := range r.agents.List() {
-		if strings.EqualFold(a.Name, name) {
-			return a, true
-		}
-	}
-	return persona.Agent{}, false
+	return r.agents.Member(project, name)
 }
 
 func (r *jobRunner) backend(name string) (chat.Backend, error) {

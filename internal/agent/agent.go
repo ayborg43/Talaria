@@ -88,6 +88,9 @@ type Request struct {
 
 // Agent holds one conversation and drives it to a final answer.
 type Agent struct {
+	// NoNotes says this conversation is given none of the person's own notes or history (a project's staff member):
+	// the runtime keeps them out of its prompt, its tools and its subagents.
+	NoNotes  bool
 	Provider provider.Provider
 	Model    string
 	Tools    *tool.Registry

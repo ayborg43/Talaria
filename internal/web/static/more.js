@@ -2661,6 +2661,7 @@ function boardLine(text, n) { const s = String(text || '').replace(/\s+/g, ' ').
 
 function boardCard(c) {
   const chips = [h('span', { class: 'kchip' + (c.agent ? '' : ' quiet'), text: boardAgentLabel(c.agent) })];
+  if (c.proposed) chips.push(h('span', { class: 'kchip warn', title: 'Part of a plan waiting for your approval: approve it on the project’s Today, or Start it', text: 'proposed' }));
   if (c.allow_risky) chips.push(h('span', { class: 'kchip warn', title: 'Its task may use tools that normally ask you first', text: 'may act freely' }));
   if (c.status) chips.push(h('span', { class: 'kchip ' + (c.status === 'failed' || c.status === 'blocked' ? 'bad' : 'quiet'), text: { failed: 'failed', cancelled: 'stopped', lost: 'lost', blocked: 'blocked' }[c.status] || c.status }));
   const before = boardBefore(c);
@@ -2787,7 +2788,7 @@ setInterval(() => {
 // ---------- projects ----------
 // A project is work kept apart (one startup, say): its own brief, board, folder and daily budget. The list is
 // #projects; one project is #projects/<id>, with its board drawn by the board code above.
-const PROJ = { on: false, list: [], max: 10, maxRunning: 3, maxBrief: 4000, maxSpend: 1000, page: null, draft: { name: '', brief: '', spend: '' } };
+const PROJ = { on: false, list: [], max: 10, maxRunning: 3, maxBrief: 4000, maxSpend: 1000, page: null, draft: { name: '', brief: '', spend: '' }, proposal: null, proposing: '' };
 const PROJ_STATUS = { active: 'Active', paused: 'Paused', archived: 'Archived' };
 function projTake(d) {
   PROJ.on = !!d.available; PROJ.list = d.projects || [];
@@ -2906,19 +2907,252 @@ function projectPage() {
   const spend = h('input', { type: 'number', min: '0.01', step: '0.01', max: String(PROJ.maxSpend) }); spend.value = String(p.spend_per_day);
   const running = h('select', { class: 'rule-select' }, Array.from({ length: PROJ.maxRunning }, (_, i) => h('option', { value: String(i + 1), text: String(i + 1) })));
   running.value = String(p.running);
-  const save = () => act({ action: 'update', name: name.value, brief: brief.value, spend_per_day: parseFloat(spend.value), running: parseInt(running.value, 10) }, 'Saved.');
+  const hrs = p.hours && p.hours.start ? p.hours : { start: '09:00', end: '17:00', weekends: true };
+  const hStart = h('input', { type: 'time', 'aria-label': 'Day starts' }); hStart.value = hrs.start;
+  const hEnd = h('input', { type: 'time', 'aria-label': 'Day ends' }); hEnd.value = hrs.end;
+  const hWeek = h('input', { type: 'checkbox' }); hWeek.checked = !!hrs.weekends;
+  const auto = h('input', { type: 'checkbox' }); auto.checked = !!p.auto_plan;
+  const save = () => act({ action: 'update', name: name.value, brief: brief.value, spend_per_day: parseFloat(spend.value), running: parseInt(running.value, 10),
+    hours: { start: hStart.value, end: hEnd.value, weekends: hWeek.checked }, auto_plan: auto.checked }, 'Saved.');
   const about = h('div', { class: 'card' }, h('h2', null, 'Brief and settings'),
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Name' }), name),
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Brief' }), h('div', { class: 'field-note', text: 'Every task on this project is given it, so say what it is, its goals and what is off-limits.' }), brief),
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Daily spending limit ($)' }), spend),
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Tasks at once' }), running),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Working hours' }),
+      h('div', { class: 'staff-grid' }, hStart, hEnd),
+      h('div', { class: 'field-note', text: 'Each of its staff plans at the start and reports at the end; their cards run only within these hours (a staff member can have its own).' })),
+    h('label', { class: 'check' }, hWeek, ' Weekends are working days'),
+    h('label', { class: 'check' }, auto, ' Start plans by themselves, without waiting for my approval'),
     h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: save })));
   const feed = h('div', { class: 'card' }, h('h2', null, 'What its work reported'));
   if (!(pg.feed || []).length) feed.append(h('div', { class: 'empty', text: 'Nothing yet. When a card’s task finishes, what it reported shows here and on the card.' }));
   else feed.append(h('div', { class: 'rows' }, pg.feed.map((e) => h('div', { class: 'feed-row' }, h('span', { class: 'when', text: fmtWhen(new Date(e.at)) }), h('div', { class: 'run-result' }, markdown(boardLine(e.text, 600)))))));
-  return [h('div', { class: 'btn-row' }, back), head, ...boardPage(), feed, about];
+  return [h('div', { class: 'btn-row' }, back), head, ...todayCards(pg), teamCard(pg), ...(PROJ.proposal && PROJ.proposal.project === p.id ? [proposalCard(pg)] : []), ...boardPage(), journalCard(pg), feed, about];
 }
 // Keep an open project's figures fresh while its cards work.
 setInterval(() => {
   if (S.tab === 'projects' && S.sub && !document.hidden && BOARD.project === S.sub && BOARD.cards.some((c) => c.column === 'running' || c.column === 'ready')) refreshProjectSummary();
 }, 8000);
+
+// ---------- a project's staff ----------
+// Staff are agents on one project's payroll: each has a role and a model, does the cards it is given on the project's
+// board, and is hired only from a roster the person has seen. A proposal hires nobody until Hire is pressed.
+function staffModel(pg, prof) { const ms = pg.models || []; return prof ? ms.find((m) => m.name === prof) : ms[0]; }
+function staffCost(pg, list) {
+  let total = 0, known = true;
+  for (const a of list) { const m = staffModel(pg, a.profile); if (!m || !m.priced) { known = false; continue; } total += m.session * (pg.sessions_per_day || 3); }
+  return { total, known };
+}
+function costLine(c, limit) {
+  const lim = ' Its limit stays ' + money(limit) + ' a day.';
+  return c.known ? 'About ' + money(c.total) + ' a day if each works a few sessions.' + lim : 'A model it uses has no price, so the cost cannot be estimated.' + lim;
+}
+function staffAccess(a) { return (a.read_only ? 'looks only' : 'can act, asking as usual') + ((a.scopes || []).length ? ' · ' + a.scopes.join(', ') : ''); }
+async function teamAct(body, done) {
+  const id = PROJ.page && PROJ.page.project && PROJ.page.project.id;
+  if (!id) return null;
+  try {
+    const d = await api('/api/projects', { method: 'POST', body: { id, ...body } });
+    if (PROJ.page && PROJ.page.project.id === id) Object.assign(PROJ.page, { team: d.team, models: d.models, team_cost: d.team_cost, team_cost_known: d.team_cost_known, project: d.project || PROJ.page.project,
+      today: d.today, questions: d.questions, journal: d.journal, messages: d.messages, day: d.day });
+    if (done) toast(done);
+    renderProjects();
+    loadBoard().then(() => renderProjects()); // the board's list of who can do a card has changed
+    return d;
+  } catch (e) { failed(e); return null; }
+}
+async function proposeStaff() {
+  const pg = PROJ.page; if (!pg) return;
+  const id = pg.project.id;
+  PROJ.proposing = id; renderProjects();
+  try {
+    const d = await api('/api/projects', { method: 'POST', body: { id, action: 'propose_staff' } });
+    PROJ.proposal = { project: id, items: (d.proposal || []).map((x) => ({ ...x, on: true })) };
+  } catch (e) { failed(e); }
+  PROJ.proposing = ''; renderProjects();
+}
+function teamCard(pg) {
+  const team = pg.team || [], room = (pg.max_team || 8) - team.length, p = pg.project;
+  const card = h('div', { class: 'card proj-head' }, h('h2', null, 'Team', h('small', { text: team.length + ' of ' + (pg.max_team || 8) })));
+  if (!team.length) card.append(h('div', { class: 'field-note', text: 'Nobody works here yet. Staff are agents kept to this project: each has a role and a model, and does the cards it is given. You see the roster, and change it, before anyone is hired.' }));
+  else {
+    card.append(h('div', { class: 'rows' }, team.map((a) => {
+      const m = staffModel(pg, a.profile);
+      const rm = h('button', { class: 'btn small', type: 'button', text: 'Let go' });
+      let armed = false;
+      rm.addEventListener('click', () => {
+        if (!armed) { armed = true; rm.textContent = 'Tap again'; setTimeout(() => { armed = false; rm.textContent = 'Let go'; }, 4000); return; }
+        teamAct({ action: 'let_go', agent: a.id }, a.name + ' has left the project.');
+      });
+      return h('div', { class: 'row staff-row' },
+        h('span', { class: 'grow' }, h('span', { class: 't', text: a.name + ' · ' + a.role }),
+          h('span', { class: 's', text: (m ? m.name : 'the chat’s model') + ' · ' + staffAccess(a) })),
+        a.paused ? h('span', { class: 'pill quiet', text: 'Paused' }) : null,
+        h('span', { class: 'btn-row' },
+          h('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: () => openStaffForm(pg, a) }),
+          h('button', { class: 'btn small', type: 'button', text: a.paused ? 'Resume' : 'Pause', onclick: () => teamAct({ action: 'pause_staff', agent: a.id, paused: !a.paused }, a.paused ? a.name + ' is back at work.' : a.name + ' is paused: their cards wait in Ready.') }),
+          rm));
+    })));
+    card.append(h('div', { class: 'field-note', text: costLine({ total: pg.team_cost || 0, known: pg.team_cost_known !== false }, p.spend_per_day) }));
+  }
+  const acts = [];
+  if (room > 0 && pg.can_propose) {
+    const busy = PROJ.proposing === p.id;
+    acts.push(h('button', { class: 'btn' + (team.length ? '' : ' primary'), type: 'button', disabled: busy, text: busy ? 'Thinking about who it needs…' : team.length ? 'Propose more staff' : 'Employ the staff this needs', onclick: proposeStaff }));
+  }
+  if (room > 0) acts.push(h('button', { class: 'btn', type: 'button', text: team.length ? 'Hire one more' : 'Hire one yourself', onclick: () => openStaffForm(pg, null) }));
+  if (acts.length) card.append(h('div', { class: 'btn-row' }, acts));
+  return card;
+}
+function proposalCard(pg) {
+  const prop = PROJ.proposal, models = pg.models || [];
+  const card = h('div', { class: 'card proj-head' }, h('h2', null, 'Proposed staff', h('small', { text: 'nobody is hired yet' })));
+  const est = h('div', { class: 'field-note' });
+  const hireBtn = h('button', { class: 'btn primary', type: 'button' });
+  const refresh = () => {
+    const on = prop.items.filter((x) => x.on);
+    est.textContent = costLine(staffCost(pg, on), pg.project.spend_per_day);
+    hireBtn.textContent = on.length ? 'Hire ' + on.length : 'Tick someone to hire';
+    hireBtn.disabled = !on.length;
+  };
+  card.append(h('div', { class: 'field-note', text: 'Untick anyone it does not need, and change what you like. The model is picked by how demanding the work is: routine roles get the cheapest, demanding ones the strongest.' }));
+  for (const x of prop.items) {
+    const tick = h('input', { type: 'checkbox' }); tick.checked = x.on;
+    const role = h('input', { type: 'text', maxlength: String(pg.max_role || 40), 'aria-label': 'Role' }); role.value = x.role;
+    const name = h('input', { type: 'text', maxlength: '30', 'aria-label': 'Name' }); name.value = x.name;
+    const how = h('textarea', { rows: '3', maxlength: String(pg.max_instructions || 1500), 'aria-label': 'What they do' }); how.value = x.instructions;
+    const model = h('select', { class: 'rule-select', 'aria-label': 'Model' }, models.map((m) => h('option', { value: m.name, text: m.name + (m.priced ? ' · about ' + money(m.session) + ' a session' : '') })));
+    model.value = x.profile || (models[0] ? models[0].name : '');
+    const look = h('input', { type: 'checkbox' }); look.checked = !!x.read_only;
+    const box = h('div', { class: 'staff-prop' + (x.on ? '' : ' off') });
+    tick.addEventListener('change', () => { x.on = tick.checked; box.classList.toggle('off', !x.on); refresh(); });
+    role.addEventListener('input', () => { x.role = role.value; });
+    name.addEventListener('input', () => { x.name = name.value; });
+    how.addEventListener('input', () => { x.instructions = how.value; });
+    model.addEventListener('change', () => { x.profile = model.value; refresh(); });
+    look.addEventListener('change', () => { x.read_only = look.checked; });
+    box.append(h('label', { class: 'check' }, tick, h('b', { text: ' Hire' })),
+      h('div', { class: 'staff-grid' }, h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Role' }), role), h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Name' }), name)),
+      h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'What they do' }), how),
+      models.length > 1 ? h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Model' }), model) : null,
+      h('label', { class: 'check' }, look, ' Looks only'),
+      (x.scopes || []).length ? h('div', { class: 'field-note', text: 'Tool areas: ' + x.scopes.join(', ') }) : null);
+    card.append(box);
+  }
+  hireBtn.addEventListener('click', async () => {
+    const staff = prop.items.filter((x) => x.on).map(({ on, ...x }) => x);
+    hireBtn.disabled = true;
+    const d = await teamAct({ action: 'hire', staff }, 'Hired ' + staff.length + '. Give them cards on the board below.');
+    if (d) PROJ.proposal = null; else hireBtn.disabled = false;
+    renderProjects();
+  });
+  refresh();
+  card.append(est, h('div', { class: 'btn-row' }, hireBtn, h('button', { class: 'btn', type: 'button', text: 'Discard', onclick: () => { PROJ.proposal = null; renderProjects(); } })));
+  return card;
+}
+function openStaffForm(pg, a) {
+  const body = openPanel(a ? a.name + ', ' + a.role : 'Hire one', pg.project.name);
+  const models = pg.models || [];
+  const role = h('input', { type: 'text', maxlength: String(pg.max_role || 40), placeholder: 'e.g. Marketer', autocomplete: 'off' });
+  const name = h('input', { type: 'text', maxlength: '30', placeholder: 'e.g. Mia', autocomplete: 'off' });
+  const how = h('textarea', { rows: '6', maxlength: String(pg.max_instructions || 1500), placeholder: 'What they do on this project and how. Every task they do is also given the project’s brief.' });
+  const model = h('select', { class: 'rule-select', 'aria-label': 'Model' }, models.map((m) => h('option', { value: m.name, text: m.name + (m.priced ? ' · about ' + money(m.session) + ' a session' : '') })));
+  const look = h('input', { type: 'checkbox' });
+  const ownHours = h('input', { type: 'checkbox' });
+  const oStart = h('input', { type: 'time', 'aria-label': 'Their day starts' }), oEnd = h('input', { type: 'time', 'aria-label': 'Their day ends' }), oWeek = h('input', { type: 'checkbox' });
+  const ph = pg.project.hours && pg.project.hours.start ? pg.project.hours : { start: '09:00', end: '17:00', weekends: true };
+  const oh = a && a.hours ? a.hours : ph;
+  ownHours.checked = !!(a && a.hours); oStart.value = oh.start; oEnd.value = oh.end; oWeek.checked = !!oh.weekends;
+  const hoursBox = h('div', { class: 'field', hidden: !ownHours.checked }, h('div', { class: 'staff-grid' }, oStart, oEnd), h('label', { class: 'check' }, oWeek, ' Weekends'));
+  ownHours.addEventListener('change', () => { hoursBox.hidden = !ownHours.checked; });
+  const scopes = (pg.scope_groups || []).map((g) => { const c = h('input', { type: 'checkbox', value: g }); return { g, c, label: h('label', { class: 'check' }, c, ' ' + g) }; });
+  if (a) { role.value = a.role; name.value = a.name; how.value = a.instructions; model.value = a.profile || (models[0] ? models[0].name : ''); look.checked = !!a.read_only; for (const x of scopes) x.c.checked = (a.scopes || []).includes(x.g); }
+  const save = h('button', { class: 'btn primary', type: 'button', text: a ? 'Save' : 'Hire' });
+  save.addEventListener('click', async () => {
+    const member = { role: role.value, name: name.value, instructions: how.value, profile: model.value, read_only: look.checked, scopes: scopes.filter((x) => x.c.checked).map((x) => x.g),
+      hours: ownHours.checked ? { start: oStart.value, end: oEnd.value, weekends: oWeek.checked } : null };
+    save.disabled = true;
+    const d = a ? await teamAct({ action: 'update_staff', agent: a.id, member }, 'Saved.') : await teamAct({ action: 'hire', staff: [{ ...member, weight: 'routine' }] }, 'Hired ' + member.name + '.');
+    if (d) closePanel(); else save.disabled = false;
+  });
+  body.replaceChildren(h('div', { class: 'card chan-form' },
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Role' }), role),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Name' }), name),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'What they do' }), how),
+    models.length > 1 ? h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Model' }), model) : null,
+    scopes.length ? h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Tool areas they may use (none ticked = all)' }), h('div', null, scopes.map((x) => x.label))) : null,
+    h('label', { class: 'check' }, look, ' Looks only: reads and searches; nothing that asks for approval is open to them'),
+    h('label', { class: 'check' }, ownHours, ' Their own working hours (otherwise the project’s, ' + ph.start + '–' + ph.end + ')'), hoursBox,
+    h('div', { class: 'field-note', text: 'They work inside the same safety rules as the rest of Talaria, and only on this project’s cards.' }),
+    h('div', { class: 'btn-row' }, save)));
+  (a ? how : role).focus();
+}
+
+// ---------- a project's day ----------
+// Today: each staff member's plan (approve or decline it), and a word to one of them or to everyone. Their questions
+// wait with a reply box; the journal keeps what happened, day by day.
+const PLAN_STATE = { drafting: 'Planning its day…', waiting: 'Plan waiting for you', approved: 'Plan approved', declined: 'Plan declined', idle: 'Nothing planned today' };
+const ENTRY_KIND = { plan: 'Plan', approved: 'Approved', declined: 'Declined', result: 'Card', report: 'Report', instruction: 'Instruction', question: 'Question', reply: 'Your answer' };
+function sendBox(label, placeholder, send) {
+  const box = h('textarea', { rows: '2', maxlength: '2000', placeholder, 'aria-label': label });
+  const btn = h('button', { class: 'btn small', type: 'button', text: 'Send' });
+  btn.addEventListener('click', async () => {
+    if (!box.value.trim()) { box.focus(); return; }
+    btn.disabled = true;
+    if (await send(box.value)) box.value = '';
+    btn.disabled = false;
+  });
+  return h('div', { class: 'send-box' }, box, btn);
+}
+function todayCards(pg) {
+  const today = pg.today || [];
+  if (!today.length) return [];
+  const card = h('div', { class: 'card proj-head' }, h('h2', null, 'Today', h('small', { text: pg.day || '' })));
+  for (const t of today) {
+    const plan = t.plan, state = plan ? PLAN_STATE[plan.status] || plan.status : t.working ? 'No plan yet: it plans soon' : 'Off now';
+    const row = h('div', { class: 'day-row' },
+      h('div', { class: 'day-head' }, h('b', { text: t.name }), h('span', { class: 'muted', text: ' · ' + t.role + ' · ' + t.hours }),
+        h('span', { class: 'pill ' + (plan && plan.status === 'waiting' ? 'brass' : plan && plan.status === 'approved' ? 'ok' : 'quiet'), text: state })));
+    if (plan && plan.why) row.append(h('div', { class: 'day-why', text: plan.why }));
+    if ((t.proposed || []).length) {
+      row.append(h('ol', { class: 'day-cards' }, t.proposed.map((c) => h('li', null, h('b', { text: c.title }), c.body ? h('span', { class: 'muted', text: ' — ' + boardLine(c.body, 160) }) : null))));
+      const decline = h('button', { class: 'btn small', type: 'button', text: 'Decline' });
+      decline.addEventListener('click', () => {
+        const why = prompt('Tell ' + t.name + ' why (optional): it reads this before planning again.');
+        if (why === null) return;
+        teamAct({ action: 'decline_plan', agent: t.agent, day: pg.day, why }, 'Declined.');
+      });
+      row.append(h('div', { class: 'btn-row' },
+        h('button', { class: 'btn small primary', type: 'button', text: 'Approve ' + t.proposed.length, onclick: () => teamAct({ action: 'approve_plan', agent: t.agent, day: pg.day }, 'Approved: its cards are in Ready.') }),
+        decline));
+    }
+    row.append(sendBox('Tell ' + t.name, 'Tell ' + t.name + '… (read at the start of their next session)', (text) => teamAct({ action: 'instruct', agent: t.agent, text }, 'Sent to ' + t.name + '.')));
+    card.append(row);
+  }
+  card.append(h('div', { class: 'day-row' }, h('b', { text: 'The whole team' }),
+    sendBox('Tell the whole team', 'Tell everyone… (each reads it at the start of their next session)', (text) => teamAct({ action: 'instruct', text }, 'Sent to the team.'))));
+  const out = [card];
+  const qs = pg.questions || [];
+  if (qs.length) {
+    out.push(h('div', { class: 'card proj-head' }, h('h2', null, 'Questions for you', h('small', { text: String(qs.length) })),
+      qs.map((q) => h('div', { class: 'day-row' }, h('div', null, h('b', { text: q.who + ': ' }), q.text), h('span', { class: 'muted', text: fmtWhen(new Date(q.at)) }),
+        sendBox('Answer ' + q.who, 'Your answer to ' + q.who + '…', (text) => teamAct({ action: 'reply', question: q.id, text }, 'Answered.'))))));
+  }
+  return out;
+}
+function journalCard(pg) {
+  const card = h('div', { class: 'card proj-head' }, h('h2', null, 'Journal', h('small', { text: 'last few days' })));
+  const entries = pg.journal || [];
+  if (!entries.length) { card.append(h('div', { class: 'empty', text: 'Nothing yet. Plans, what each card came to, reports and your instructions are kept here, day by day, for 90 days.' })); return card; }
+  let day = '';
+  const rows = h('div', { class: 'rows' });
+  for (const e of entries) {
+    if (e.day !== day) { day = e.day; rows.append(h('div', { class: 'journal-day', text: new Date(e.day + 'T12:00').toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }) })); }
+    rows.append(h('div', { class: 'feed-row' },
+      h('span', { class: 'when', text: fmtTime(new Date(e.at)) + ' · ' + (e.who || 'you') + ' · ' + (ENTRY_KIND[e.kind] || e.kind) }),
+      h('div', { class: 'run-result journal-text', text: e.text.length > 900 ? e.text.slice(0, 899) + '…' : e.text })));
+  }
+  card.append(rows);
+  return card;
+}

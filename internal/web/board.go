@@ -20,13 +20,19 @@ type BoardHooks struct {
 
 func (s *Server) boardOn() bool { return s.Cards != nil }
 
-// savedAgentNames are the saved agents' names, for choosing who does a card.
-func (s *Server) savedAgentNames() []string {
+// savedAgentNames are who can be given a card on a chat's board: on a project's board its staff, otherwise the
+// person's own saved agents.
+func (s *Server) savedAgentNames(chat int64) []string {
 	names := []string{}
-	if s.Agents != nil {
-		for _, a := range s.Agents.List() {
-			names = append(names, a.Name)
-		}
+	if s.Agents == nil {
+		return names
+	}
+	team := ""
+	if p, ok := s.Projects.ByChat(project.Gateway, chat); ok {
+		team = p.ID
+	}
+	for _, a := range s.Agents.Team(team) {
+		names = append(names, a.Name)
 	}
 	return names
 }
@@ -60,7 +66,7 @@ func (s *Server) boardState(chat int64) (map[string]any, error) {
 			cards[i].Result = s.Scrub(cards[i].Result)
 		}
 	}
-	return map[string]any{"available": true, "columns": kanban.Columns, "cards": cards, "agents": s.savedAgentNames(),
+	return map[string]any{"available": true, "columns": kanban.Columns, "cards": cards, "agents": s.savedAgentNames(chat),
 		"main": kanban.Main, "max_cards": kanban.MaxCards, "max_after": kanban.MaxAfter, "waits": kanban.Waits(cards)}, nil
 }
 
@@ -118,7 +124,7 @@ func (s *Server) boardPost(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, err.Error())
 		return
 	}
-	saved := s.savedAgentNames()
+	saved := s.savedAgentNames(chat)
 	str := func(p *string) string {
 		if p == nil {
 			return ""

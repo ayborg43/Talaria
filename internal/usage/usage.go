@@ -436,3 +436,35 @@ func (l *Ledger) ProjectCost(project string, prices Prices) float64 {
 	}
 	return round(a.cost)
 }
+
+// CallsPerSession is how many model calls a work session is taken to make, for estimates.
+const CallsPerSession = 12
+
+// SessionCost is roughly what one work session on a profile costs: the average call on it so far (or, before it has
+// been used, a typical call of 8,000 tokens in and 600 out) times CallsPerSession. ok is false when it has no price.
+func (l *Ledger) SessionCost(profile string, prices Prices) (float64, bool) {
+	if prices == nil {
+		return 0, false
+	}
+	p, ok := prices(profile)
+	if !ok {
+		return 0, false
+	}
+	t := Totals{Calls: 1, In: 8000, Out: 600}
+	if l != nil {
+		var sum Totals
+		l.mu.Lock()
+		for _, m := range l.days {
+			for _, r := range m {
+				if r.Profile == profile {
+					sum.add(r.Totals)
+				}
+			}
+		}
+		l.mu.Unlock()
+		if sum.Calls > 0 {
+			t = Totals{Calls: 1, In: sum.In / sum.Calls, Out: sum.Out / sum.Calls}
+		}
+	}
+	return round(p.cost(t) * CallsPerSession), true
+}

@@ -76,6 +76,10 @@ type Card struct {
 	// After lists the cards (by ID, on the same board) that must finish well before this one starts. Their reports are
 	// handed to its task when it runs, so one agent's work feeds the next.
 	After []string `json:"after,omitempty"`
+	// Planned is the day (2006-01-02) a project's staff member put it in its plan for; Proposed says the plan has not
+	// been approved yet. A proposed card waits in Backlog, which never runs; moving it to Ready approves it.
+	Planned  string `json:"planned,omitempty"`
+	Proposed bool   `json:"proposed,omitempty"`
 	// Job is the background task running it or that last ran it; it is how the app opens the run.
 	Job string `json:"job,omitempty"`
 	// Status is "" or how the last run ended badly (StatusFailed, StatusCancelled, StatusLost).
@@ -252,6 +256,7 @@ func (s *Store) Add(gateway string, chatID int64, c Card) (Card, error) {
 	if c.Column == "" {
 		c.Column = Backlog
 	}
+	c.Proposed = c.Proposed && c.Column == Backlog // only a card waiting in Backlog can be waiting for approval
 	if !slices.Contains(Columns, c.Column) {
 		return c, fmt.Errorf("there is no column %q: use one of %s", c.Column, strings.Join(Columns, ", "))
 	}
@@ -494,6 +499,7 @@ func (s *Store) Move(gateway string, chatID int64, id, column string) (Card, err
 		if column != Ready {
 			return nil
 		}
+		c.Proposed = false // moving it to Ready is approving it
 		c.Status, c.Result, c.Job = "", "", ""
 		c.Started, c.Finished = time.Time{}, time.Time{}
 		if len(c.After) == 0 {
@@ -511,7 +517,7 @@ func (s *Store) Move(gateway string, chatID int64, id, column string) (Card, err
 func (s *Store) pullAhead(exec func(string, ...any) (sql.Result, error), c Card, cards map[string]Card) error {
 	ahead := BacklogAhead(c, cards)
 	for i, o := range ahead {
-		o.Column, o.Updated = Ready, s.now()
+		o.Column, o.Updated, o.Proposed = Ready, s.now(), false
 		o.Pos = c.Pos - int64(len(ahead)) + int64(i)
 		if err := insert(exec, o, true); err != nil {
 			return err

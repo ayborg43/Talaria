@@ -119,3 +119,38 @@ func TestAProjectsTaskRunsInItsProject(t *testing.T) {
 		t.Fatalf("the model was called %d times", model.calls())
 	}
 }
+
+func TestAProjectsCardIsDoneByItsOwnStaff(t *testing.T) {
+	home := t.TempDir()
+	model := &spy{reply: "done"}
+	projects := &project.Store{Path: filepath.Join(home, "sessions.db")}
+	rt := app.Open(app.Config{Home: home, Provider: model, Model: "m", Env: execenv.Local{}, Projects: projects})
+	t.Cleanup(rt.Close)
+	p, _ := projects.Add(project.Project{Name: "Acme", SpendPerDay: 2})
+	agents := &persona.Store{Path: filepath.Join(home, "agents.json")}
+	agents.Save(persona.Agent{Name: "Mia", Instructions: "MY OWN MIA"})
+	staff, err := agents.Save(persona.Agent{Project: p.ID, Role: "Marketer", Name: "Mia", Instructions: "PROJECT MIA"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &jobRunner{rt: rt, allowed: map[int64]bool{1: true}, agents: agents}
+	job := cron.Job{ID: "jm", Kind: cron.KindTask, Prompt: "Card: write a post", Gateway: "web", ChatID: p.ChatID, Agent: "Mia"}
+	if _, err := r.run(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	if len(model.system) != 1 || !strings.Contains(model.system[0], "PROJECT MIA") || strings.Contains(model.system[0], "MY OWN MIA") || !strings.Contains(model.system[0], "the Marketer") {
+		t.Fatalf("the card was not done by the project's Mia: %q", model.system)
+	}
+	agents.SetPaused(staff.ID, true)
+	if _, err := r.run(context.Background(), job); err == nil || !strings.Contains(err.Error(), "paused") {
+		t.Fatalf("a paused staff member worked: %v", err)
+	}
+	// The person's own chat does not reach the project's staff.
+	own := cron.Job{ID: "jo", Kind: cron.KindTask, Prompt: "x", Gateway: "web", ChatID: 1, Agent: "Mia"}
+	if _, err := r.run(context.Background(), own); err != nil {
+		t.Fatal(err)
+	}
+	if len(model.system) != 2 || !strings.Contains(model.system[1], "MY OWN MIA") {
+		t.Fatalf("%q", model.system)
+	}
+}

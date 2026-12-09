@@ -165,6 +165,8 @@ type Server struct {
 	Cards *kanban.Store
 	// Projects keeps the user's projects, each with its own board. Nil leaves projects out.
 	Projects *project.Store
+	// Staffing proposes and hires projects' staff; nil leaves projects without staff.
+	Staffing *project.Staffing
 	// Rec and Routines record what the user does by hand in the agent's browser, and keep the routines made from it.
 	// Nil leaves routines out.
 	Rec      *routine.Recorder
@@ -611,7 +613,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		if title, icon, color, purpose, ok := s.Convos.ActiveChannel(); ok {
 			ch := map[string]string{"title": title, "icon": icon, "color": color, "purpose": purpose}
 			if id := s.Convos.ActiveAgent(); id != "" && s.Agents != nil {
-				if a, ok := s.Agents.Get(id); ok {
+				if a, ok := s.Agents.Own(id); ok {
 					ch["agent"] = a.Name
 					if a.ReadOnly {
 						ch["read_only"] = "1"

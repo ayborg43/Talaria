@@ -1,12 +1,18 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"talaria/internal/kanban"
+	"talaria/internal/persona"
 	"talaria/internal/project"
+	"talaria/internal/tool"
 )
 
 type projectsView struct {
@@ -109,5 +115,174 @@ func TestProjectPageShowsItsFeed(t *testing.T) {
 	json.Unmarshal(body, &got)
 	if resp.StatusCode != 200 || got.Project.Name != "Acme" || len(got.Feed) != 1 || got.Folder == "" {
 		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+}
+
+func TestAProjectsStaffIsProposedThenHiredOnItsPage(t *testing.T) {
+	r, _, _ := boardRig(t)
+	r.srv.Projects = &project.Store{Path: r.srv.Cards.Path}
+	asked := 0
+	r.srv.Staffing = &project.Staffing{Agents: r.srv.Agents,
+		Models: func() []project.Model {
+			return []project.Model{{Name: "cheap", Session: 0.01, Priced: true}, {Name: "strong", Session: 0.5, Priced: true}}
+		},
+		Ask: func(context.Context, project.Project, string) (string, error) {
+			asked++
+			return `[{"role":"Marketer","name":"Mia","instructions":"You find customers.","weight":"routine"},{"role":"Strategist","name":"Bo","instructions":"You plan.","weight":"demanding"}]`, nil
+		}}
+	_, v := r.projects(map[string]any{"action": "add", "name": "Acme", "spend_per_day": 3})
+	id := v.Project
+	type teamView struct {
+		Team     []persona.Agent `json:"team"`
+		Proposal []project.Hire  `json:"proposal"`
+		Cost     float64         `json:"proposal_cost"`
+		Error    string          `json:"error"`
+	}
+	post := func(in map[string]any) (int, teamView) {
+		t.Helper()
+		in["id"] = id
+		resp, body := r.do("POST", "/api/projects", in)
+		var tv teamView
+		json.Unmarshal(body, &tv)
+		return resp.StatusCode, tv
+	}
+	code, tv := post(map[string]any{"action": "propose_staff"})
+	if code != 200 || len(tv.Proposal) != 2 || tv.Proposal[0].Profile != "cheap" || tv.Proposal[1].Profile != "strong" || tv.Cost != 1.53 || len(tv.Team) != 0 {
+		t.Fatalf("propose: %d %+v", code, tv)
+	}
+	// The person unticks one and changes the other's model before hiring.
+	mia := tv.Proposal[0]
+	mia.Profile = "strong"
+	if code, tv := post(map[string]any{"action": "hire", "staff": []project.Hire{mia}}); code != 200 || len(tv.Team) != 1 || tv.Team[0].Profile != "strong" {
+		t.Fatalf("hire: %d %+v", code, tv)
+	}
+	mia.Profile = "missing"
+	if code, _ := post(map[string]any{"action": "hire", "staff": []project.Hire{{Role: "X", Name: "Zed", Instructions: "x", Profile: "missing"}}}); code != 400 {
+		t.Fatal("hired with a model that does not exist")
+	}
+	staffID := r.srv.Agents.Team(id)[0].ID
+
+	// Staff are offered on the project's board and not on the conversation's, nor in the person's own agents.
+	_, pb := r.board("GET", nil)
+	resp, body := r.do("GET", "/api/board?project="+id, nil)
+	var projBoard boardView
+	json.Unmarshal(body, &projBoard)
+	if resp.StatusCode != 200 || len(projBoard.Agents) != 1 || projBoard.Agents[0] != "Mia" || slices.Contains(pb.Agents, "Mia") {
+		t.Fatalf("own board %v, project board %v", pb.Agents, projBoard.Agents)
+	}
+	if r.srv.Convos == nil {
+		r.srv.Convos, _ = OpenConvos(filepath.Join(t.TempDir(), "convos.json"))
+	}
+	if resp, body := r.do("POST", "/api/personas", map[string]any{"action": "remove", "id": staffID}); resp.StatusCode != 404 || len(r.srv.Agents.Team(id)) != 1 {
+		t.Fatalf("a project's staff member could be removed from the person's own agents: %d %s", resp.StatusCode, body)
+	}
+	if code, _ := r.board("POST", map[string]any{"action": "add", "title": "Do it", "agent": "Mia", "project": id}); code != 200 {
+		t.Fatal("a card could not be given to the project's staff")
+	}
+	if code, _ := r.board("POST", map[string]any{"action": "add", "title": "Do it", "agent": "Mia"}); code == 200 {
+		t.Fatal("the project's staff were given a card on the person's own board")
+	}
+
+	// Edit, pause, let go.
+	if code, tv := post(map[string]any{"action": "update_staff", "agent": staffID, "member": project.Hire{Role: "Head of growth", Name: "Mia", Instructions: "You grow it."}}); code != 200 || tv.Team[0].Role != "Head of growth" {
+		t.Fatalf("edit: %d %+v", code, tv)
+	}
+	if code, tv := post(map[string]any{"action": "pause_staff", "agent": staffID, "paused": true}); code != 200 || !tv.Team[0].Paused {
+		t.Fatalf("pause: %d %+v", code, tv)
+	}
+	if code, _ := post(map[string]any{"action": "let_go", "agent": "a-not-here"}); code != 404 {
+		t.Fatal("let go someone not on the staff")
+	}
+	if code, tv := post(map[string]any{"action": "let_go", "agent": staffID}); code != 200 || len(tv.Team) != 0 {
+		t.Fatalf("let go: %d %+v", code, tv)
+	}
+	if asked != 1 {
+		t.Fatalf("the model was asked %d times", asked)
+	}
+}
+
+func TestAProjectsDayIsRunFromItsPage(t *testing.T) {
+	r, _, _ := boardRig(t)
+	r.srv.Projects = &project.Store{Path: r.srv.Cards.Path}
+	r.srv.Staffing = &project.Staffing{Agents: r.srv.Agents}
+	_, v := r.projects(map[string]any{"action": "add", "name": "Acme", "spend_per_day": 3})
+	id := v.Project
+	p, _ := r.srv.Projects.Get(id)
+	mia, err := r.srv.Agents.Save(persona.Agent{Project: id, Role: "Marketer", Name: "Mia", Instructions: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type dayView struct {
+		Day   string `json:"day"`
+		Today []struct {
+			Agent    string        `json:"agent"`
+			Plan     *project.Plan `json:"plan"`
+			Proposed []kanban.Card `json:"proposed"`
+		} `json:"today"`
+		Questions []project.JournalEntry `json:"questions"`
+		Journal   []project.JournalEntry `json:"journal"`
+		Messages  []project.Message      `json:"messages"`
+		Started   int                    `json:"started"`
+		Project   project.Project        `json:"project"`
+		Error     string                 `json:"error"`
+	}
+	post := func(in map[string]any) (int, dayView) {
+		t.Helper()
+		in["id"] = id
+		resp, body := r.do("POST", "/api/projects", in)
+		var dv dayView
+		json.Unmarshal(body, &dv)
+		return resp.StatusCode, dv
+	}
+	// Hours and planning by itself are settings.
+	if code, _ := post(map[string]any{"action": "update", "hours": map[string]any{"start": "08:00", "end": "16:00", "weekends": false}, "auto_plan": true}); code != 200 {
+		t.Fatalf("hours: %d", code)
+	}
+	if got, _ := r.srv.Projects.Get(id); got.Hours.Start != "08:00" || got.Hours.Weekends || !got.AutoPlan {
+		t.Fatalf("hours: %+v", got)
+	}
+	r.srv.Projects.Update(id, func(x *project.Project) { x.AutoPlan = false }) // this test approves by hand
+	if code, _ := post(map[string]any{"action": "update", "hours": map[string]any{"start": "16:00", "end": "08:00"}}); code != 400 {
+		t.Fatal("hours that end before they start")
+	}
+	// A plan waits; approving it starts its cards.
+	w := project.Workday{Store: r.srv.Projects, Cards: r.srv.Cards, Project: p, Agent: mia, Day: project.DayOf(time.Now())}
+	reg := tool.NewRegistry()
+	project.RegisterWorkday(reg, w, project.SessionPlan)
+	plan, _ := reg.Get("plan_set")
+	if _, err := plan.Run(context.Background(), json.RawMessage(`{"why":"Launch.","cards":[{"title":"List shops","detail":"20"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	resp, body := r.do("GET", "/api/projects/"+id, nil)
+	var dv dayView
+	json.Unmarshal(body, &dv)
+	if resp.StatusCode != 200 || len(dv.Today) != 1 || dv.Today[0].Plan == nil || dv.Today[0].Plan.Status != project.PlanWaiting || len(dv.Today[0].Proposed) != 1 {
+		t.Fatalf("today: %d %s", resp.StatusCode, body)
+	}
+	if code, dv := post(map[string]any{"action": "approve_plan", "agent": mia.ID}); code != 200 || dv.Started != 1 || len(dv.Today[0].Proposed) != 0 || dv.Today[0].Plan.Status != project.PlanApproved {
+		t.Fatalf("approve: %d %+v", code, dv)
+	}
+	// Instructions to one or to everyone, and a reply to a question, reach the staff once.
+	if code, _ := post(map[string]any{"action": "instruct", "text": "Lagos first."}); code != 200 {
+		t.Fatal("instruct the team")
+	}
+	if code, _ := post(map[string]any{"action": "instruct", "agent": "nobody", "text": "x"}); code != 404 {
+		t.Fatal("instructed someone not on the staff")
+	}
+	qid, _ := r.srv.Projects.Log(id, mia.ID, "Mia", project.EntryQuestion, "May I give discounts?")
+	if code, dv := post(map[string]any{"action": "reply", "question": qid, "text": "Up to 10%."}); code != 200 || len(dv.Questions) != 0 {
+		t.Fatalf("reply: %d %+v", code, dv)
+	}
+	got, _ := r.srv.Projects.TakeUnread(id, mia.ID)
+	if len(got) != 2 || got[0].Text != "Lagos first." || !strings.Contains(got[1].Text, "Up to 10%.") {
+		t.Fatalf("%+v", got)
+	}
+	// Letting someone go forgets what was waiting for them; the journal keeps their name.
+	post(map[string]any{"action": "instruct", "agent": mia.ID, "text": "unread"})
+	if code, dv := post(map[string]any{"action": "let_go", "agent": mia.ID}); code != 200 || len(dv.Today) != 0 || len(dv.Journal) == 0 {
+		t.Fatalf("let go: %d %+v", code, dv)
+	}
+	if m, _ := r.srv.Projects.TakeUnread(id, mia.ID); len(m) != 0 {
+		t.Fatal("instructions for someone let go stayed")
 	}
 }

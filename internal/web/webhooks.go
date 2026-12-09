@@ -147,7 +147,7 @@ func (s *Server) hookBase(r *http.Request) string {
 }
 
 func (s *Server) hooksView(r *http.Request) hooksView {
-	v := hooksView{Hooks: []hookRow{}, Max: webhook.Max, Agents: s.savedAgentNames()}
+	v := hooksView{Hooks: []hookRow{}, Max: webhook.Max, Agents: s.savedAgentNames(ChatID)}
 	if s.Hooks == nil || s.Sources.Webhook == nil {
 		return v
 	}
@@ -189,7 +189,7 @@ func (s *Server) hooksPost(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case in.Create != nil:
 		agent := in.Create.Agent
-		if agent != "" && !containsFold(s.savedAgentNames(), agent) {
+		if agent != "" && !containsFold(s.savedAgentNames(ChatID), agent) {
 			fail(w, http.StatusBadRequest, "that is not one of your saved agents")
 			return
 		}

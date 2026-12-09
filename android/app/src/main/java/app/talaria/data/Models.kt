@@ -175,7 +175,24 @@ data class ProjectDto(
     val id: String = "", val name: String = "", val brief: String = "", val status: String = "active",
     val spend_per_day: Double = 0.0, val running: Int = 2, val spent_today: Double = 0.0,
     val cards: Int = 0, val running_now: Int = 0, val waiting: Int = 0,
+    val hours: HoursDto = HoursDto(), val auto_plan: Boolean = false,
 )
+
+/** Working hours: when a project's staff plan, work their cards and report. */
+@Serializable data class HoursDto(val start: String = "09:00", val end: String = "17:00", val weekends: Boolean = true)
+
+/** A staff member's plan for one day. */
+@Serializable data class PlanDto(val agent: String = "", val day: String = "", val status: String = "", val why: String = "", val reported: Boolean = false, val at: String = "")
+
+/** One staff member's day: its plan, and the cards that wait for the plan's approval. */
+@Serializable
+data class TodayDto(
+    val agent: String = "", val name: String = "", val role: String = "", val hours: String = "", val working: Boolean = false,
+    val plan: PlanDto? = null, val proposed: List<CardDto> = emptyList(),
+)
+
+/** A line of a project's journal: a plan, an approval, what a card came to, a report, an instruction, a question or an answer. */
+@Serializable data class JournalDto(val id: Long = 0, val agent: String = "", val who: String = "", val day: String = "", val at: String = "", val kind: String = "", val text: String = "", val done: Boolean = false)
 
 @Serializable
 data class ProjectsDto(
@@ -184,7 +201,33 @@ data class ProjectsDto(
 )
 
 @Serializable data class FeedEntry(val at: String = "", val text: String = "")
-@Serializable data class ProjectPageDto(val project: ProjectDto = ProjectDto(), val feed: List<FeedEntry> = emptyList(), val folder: String = "")
+/** One of a project's staff: an agent kept to the project, with a role. */
+@Serializable
+data class StaffDto(
+    val id: String = "", val name: String = "", val role: String = "", val instructions: String = "", val profile: String = "",
+    val read_only: Boolean = false, val scopes: List<String> = emptyList(), val paused: Boolean = false,
+    val hours: HoursDto? = null,
+)
+
+/** A proposed staff member, before anyone is hired. */
+@Serializable
+data class HireDto(
+    val role: String = "", val name: String = "", val instructions: String = "", val weight: String = "", val profile: String = "",
+    val read_only: Boolean = false, val scopes: List<String> = emptyList(),
+)
+
+/** A model profile staff can be given, with what a work session on it roughly costs. */
+@Serializable data class StaffModelDto(val name: String = "", val session: Double = 0.0, val priced: Boolean = false)
+
+@Serializable
+data class ProjectPageDto(
+    val project: ProjectDto = ProjectDto(), val feed: List<FeedEntry> = emptyList(), val folder: String = "",
+    val team: List<StaffDto> = emptyList(), val models: List<StaffModelDto> = emptyList(), val max_team: Int = 8,
+    val can_propose: Boolean = false, val team_cost: Double = 0.0, val team_cost_known: Boolean = true, val sessions_per_day: Int = 3,
+    val day: String = "", val today: List<TodayDto> = emptyList(), val questions: List<JournalDto> = emptyList(), val journal: List<JournalDto> = emptyList(),
+)
+
+@Serializable data class ProposalDto(val proposal: List<HireDto> = emptyList())
 
 @Serializable data class AgendaItem(val title: String = "", val start: String = "", val end: String = "", val allDay: Boolean = false, val where: String = "", val calendar: String = "")
 @Serializable data class MailItem(val id: Long = 0, val from: String = "", val subject: String = "", val at: String = "", val unread: Boolean = false, val needs: Boolean = false, val why: String = "")

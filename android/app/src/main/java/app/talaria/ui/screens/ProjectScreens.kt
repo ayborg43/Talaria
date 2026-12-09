@@ -43,6 +43,9 @@ import androidx.compose.ui.unit.dp
 import app.talaria.data.CardDto
 import app.talaria.data.ProjectDto
 import app.talaria.data.ProjectPageDto
+import app.talaria.data.HireDto
+import app.talaria.data.ProposalDto
+import app.talaria.data.StaffDto
 import app.talaria.data.ProjectsDto
 import app.talaria.data.Repo
 import app.talaria.ui.components.Button
@@ -135,6 +138,10 @@ fun ProjectFormScreen(repo: Repo, project: ProjectDto?, onDone: (String?) -> Uni
     var brief by remember { mutableStateOf(project?.brief.orEmpty()) }
     var spend by remember { mutableStateOf(project?.spend_per_day?.let { if (it > 0) String.format(java.util.Locale.US, "%.2f", it) else "" }.orEmpty()) }
     var running by remember { mutableIntStateOf(project?.running ?: 2) }
+    var dayStart by remember { mutableStateOf(project?.hours?.start ?: "09:00") }
+    var dayEnd by remember { mutableStateOf(project?.hours?.end ?: "17:00") }
+    var weekends by remember { mutableStateOf(project?.hours?.weekends ?: true) }
+    var autoPlan by remember { mutableStateOf(project?.auto_plan ?: false) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -165,6 +172,22 @@ fun ProjectFormScreen(repo: Repo, project: ProjectDto?, onDone: (String?) -> Uni
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 (1..3).forEach { n -> FilterChip(selected = running == n, onClick = { running = n }, label = { Text("$n") }) }
             }
+            Gap(16.dp)
+            Text("Working hours", style = MaterialTheme.typography.labelLarge)
+            Gap(8.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(dayStart, { dayStart = it.filter { c -> c.isDigit() || c == ':' }.take(5) }, label = { Text("Starts") }, placeholder = { Text("09:00") }, singleLine = true, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium)
+                OutlinedTextField(dayEnd, { dayEnd = it.filter { c -> c.isDigit() || c == ':' }.take(5) }, label = { Text("Ends") }, placeholder = { Text("17:00") }, singleLine = true, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium)
+            }
+            Text("Each of its staff plans at the start and reports at the end; their cards run only within these hours.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                Text("Weekends are working days", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                androidx.compose.material3.Switch(weekends, { weekends = it })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                Text("Start plans without waiting for my approval", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                androidx.compose.material3.Switch(autoPlan, { autoPlan = it })
+            }
             error?.let { Gap(12.dp); ErrorNote(it) }
             Gap(20.dp)
             Button(
@@ -176,6 +199,8 @@ fun ProjectFormScreen(repo: Repo, project: ProjectDto?, onDone: (String?) -> Uni
                                 put("action", if (project == null) "add" else "update")
                                 if (project != null) put("id", project.id)
                                 put("name", name.trim()); put("brief", brief.trim()); put("spend_per_day", limit ?: 0.0); put("running", running)
+                                put("hours", buildJsonObject { put("start", dayStart.trim()); put("end", dayEnd.trim()); put("weekends", weekends) })
+                                put("auto_plan", autoPlan)
                             }
                             val d = app.talaria.data.AppJson.decodeFromString(ProjectsDto.serializer(), repo.api.postJson("/api/projects", body))
                             onDone(d.project)
@@ -236,13 +261,33 @@ fun ProjectScreen(
             error?.let { Gap(8.dp); ErrorNote(it) }
         }
         PrimaryTabRow(selectedTabIndex = view, containerColor = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 8.dp)) {
-            listOf("Board", "Reports", "Brief").forEachIndexed { i, t -> Tab(selected = view == i, onClick = { view = i }, text = { Text(t, style = MaterialTheme.typography.labelLarge) }) }
+            listOf("Today", "Board", "Team", "Journal", "Brief").forEachIndexed { i, t -> Tab(selected = view == i, onClick = { view = i }, text = { Text(t, style = MaterialTheme.typography.labelLarge) }) }
         }
         when (view) {
-            0 -> BoardTab(repo, onWatch = onWatch, onOpenCard = onOpenCard, onNewCard = onNewCard, project = id)
-            1 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+            0 -> page.value?.let { TodayTab(repo, it, onChanged = { page.refresh() }) }
+            1 -> BoardTab(repo, onWatch = onWatch, onOpenCard = onOpenCard, onNewCard = onNewCard, project = id)
+            2 -> page.value?.let { TeamTab(repo, it, onChanged = { page.refresh() }) }
+            3 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+                val journal = page.value?.journal.orEmpty()
+                if (journal.isNotEmpty()) {
+                    var lastDay = ""
+                    journal.forEach { e ->
+                        if (e.day != lastDay) { lastDay = e.day; item { Text(e.day, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp)) } }
+                        item {
+                            Panel(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp)) {
+                                    Text(e.at.drop(11).take(5) + " · " + e.who.ifEmpty { "you" } + " · " + (entryKinds[e.kind] ?: e.kind), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Gap(4.dp)
+                                    Text(e.text.take(900), style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                            Gap(8.dp)
+                        }
+                    }
+                    item { Text("What its cards reported", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)) }
+                }
                 val feed = page.value?.feed.orEmpty()
-                if (feed.isEmpty()) item { Text("Nothing yet. When a card’s task finishes, what it reported shows here and on the card.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (feed.isEmpty()) item { Text("Nothing yet. Plans, what each card came to, reports and your instructions are kept here, day by day, for 90 days.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(feed) { e ->
                     Panel(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp)) {
@@ -269,4 +314,282 @@ fun ProjectScreen(
         confirmButton = { TextButton(onClick = { confirmDelete = false; act(buildJsonObject { put("action", "delete"); put("id", id) }, onBack) }) { Text("Delete") } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Keep") } },
     )
+}
+
+private fun staffCost(pg: ProjectPageDto, profiles: List<String>): Pair<Double, Boolean> {
+    var total = 0.0
+    var known = true
+    for (prof in profiles) {
+        val m = if (prof.isEmpty()) pg.models.firstOrNull() else pg.models.firstOrNull { it.name == prof }
+        if (m == null || !m.priced) { known = false; continue }
+        total += m.session * pg.sessions_per_day
+    }
+    return total to known
+}
+
+private fun costLine(c: Pair<Double, Boolean>, limit: Double) =
+    (if (c.second) "About ${dollars(c.first)} a day if each works a few sessions." else "A model it uses has no price, so the cost cannot be estimated.") +
+        " Its limit stays ${dollars(limit)} a day."
+
+/** A project's staff: who works on it, a proposal to tick and change before anyone is hired, pause and let go. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun TeamTab(repo: Repo, pg: ProjectPageDto, onChanged: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var proposal by remember { mutableStateOf<List<HireDto>?>(null) }
+    var ticked by remember { mutableStateOf(setOf<Int>()) }
+    var editing by remember { mutableStateOf<StaffDto?>(null) }
+    var letGo by remember { mutableStateOf<StaffDto?>(null) }
+    val id = pg.project.id
+    suspend fun post(body: JsonObject): String = repo.api.postJson("/api/projects", body)
+    fun act(body: JsonObject, then: () -> Unit = {}) = scope.launch {
+        busy = true
+        try { post(body); error = null; onChanged(); then() } catch (e: Exception) { error = e.message }
+        busy = false
+    }
+    val room = pg.max_team - pg.team.size
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+        item {
+            Text(
+                if (pg.team.isEmpty()) "Nobody works here yet. Staff are agents kept to this project: each has a role and a model, and does the cards it is given. You see the roster before anyone is hired."
+                else "${pg.team.size} of ${pg.max_team} staff. " + costLine(pg.team_cost to pg.team_cost_known, pg.project.spend_per_day),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Gap(10.dp)
+        }
+        items(pg.team, key = { it.id }) { a ->
+            Panel(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${a.name} · ${a.role}", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                (a.profile.ifEmpty { "the chat’s model" }) + " · " + (if (a.read_only) "looks only" else "can act, asking as usual") +
+                                    (if (a.scopes.isNotEmpty()) " · " + a.scopes.joinToString(", ") else ""),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (a.paused) Pill("Paused")
+                    }
+                    Gap(8.dp)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SecondaryButton(onClick = { editing = a }, shape = MaterialTheme.shapes.medium) { Text("Edit") }
+                        SecondaryButton(onClick = { act(buildJsonObject { put("action", "pause_staff"); put("id", id); put("agent", a.id); put("paused", !a.paused) }) }, enabled = !busy, shape = MaterialTheme.shapes.medium) { Text(if (a.paused) "Resume" else "Pause") }
+                        SecondaryButton(onClick = { letGo = a }, enabled = !busy, shape = MaterialTheme.shapes.medium) { Text("Let go") }
+                    }
+                }
+            }
+            Gap(8.dp)
+        }
+        val prop = proposal
+        if (prop == null) {
+            if (room > 0 && pg.can_propose) item {
+                Button(
+                    onClick = {
+                        busy = true; error = null
+                        scope.launch {
+                            try {
+                                val d = app.talaria.data.AppJson.decodeFromString(ProposalDto.serializer(), post(buildJsonObject { put("action", "propose_staff"); put("id", id) }))
+                                proposal = d.proposal; ticked = d.proposal.indices.toSet()
+                            } catch (e: Exception) { error = e.message }
+                            busy = false
+                        }
+                    },
+                    enabled = !busy, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text(if (busy) "Thinking about who it needs…" else if (pg.team.isEmpty()) "Employ the staff this needs" else "Propose more staff") }
+            }
+        } else {
+            item {
+                SectionTitle("Proposed staff") { Pill("nobody hired yet") }
+                Text("Untick anyone it does not need, and pick each one’s model.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Gap(8.dp)
+            }
+            items(prop.size) { i ->
+                val x = prop[i]
+                Panel(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.Checkbox(checked = i in ticked, onCheckedChange = { ticked = if (it) ticked + i else ticked - i })
+                            Column(Modifier.weight(1f)) {
+                                Text("${x.name} · ${x.role}", style = MaterialTheme.typography.titleSmall)
+                                Text(if (x.read_only) "looks only" else "can act, asking as usual", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Text(x.instructions, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 12.dp, top = 4.dp))
+                        if (pg.models.size > 1) {
+                            Gap(6.dp)
+                            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                pg.models.forEach { m ->
+                                    FilterChip(selected = x.profile == m.name, onClick = { proposal = prop.toMutableList().also { it[i] = x.copy(profile = m.name) } }, label = { Text(m.name) })
+                                }
+                            }
+                        }
+                    }
+                }
+                Gap(8.dp)
+            }
+            item {
+                val chosen = prop.filterIndexed { i, _ -> i in ticked }
+                Text(costLine(staffCost(pg, chosen.map { it.profile }), pg.project.spend_per_day), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Gap(8.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            act(buildJsonObject {
+                                put("action", "hire"); put("id", id)
+                                put("staff", app.talaria.data.AppJson.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(HireDto.serializer()), chosen))
+                            }) { proposal = null }
+                        },
+                        enabled = chosen.isNotEmpty() && !busy, shape = MaterialTheme.shapes.medium,
+                    ) { Text(if (chosen.isEmpty()) "Tick someone" else "Hire ${chosen.size}") }
+                    SecondaryButton(onClick = { proposal = null }, shape = MaterialTheme.shapes.medium) { Text("Discard") }
+                }
+            }
+        }
+        error?.let { item { Gap(8.dp); ErrorNote(it) } }
+        item { Gap(24.dp) }
+    }
+    editing?.let { a ->
+        var role by remember(a.id) { mutableStateOf(a.role) }
+        var name by remember(a.id) { mutableStateOf(a.name) }
+        var how by remember(a.id) { mutableStateOf(a.instructions) }
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text("Edit ${a.name}") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(role, { role = it.take(40) }, label = { Text("Role") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Gap(8.dp)
+                    OutlinedTextField(name, { name = it.take(30) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Gap(8.dp)
+                    OutlinedTextField(how, { how = it.take(1500) }, label = { Text("What they do") }, minLines = 4, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    editing = null
+                    act(buildJsonObject {
+                        put("action", "update_staff"); put("id", id); put("agent", a.id)
+                        put("member", buildJsonObject {
+                            put("role", role); put("name", name); put("instructions", how); put("profile", a.profile); put("read_only", a.read_only)
+                            put("scopes", kotlinx.serialization.json.JsonArray(a.scopes.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                            a.hours?.let { h -> put("hours", buildJsonObject { put("start", h.start); put("end", h.end); put("weekends", h.weekends) }) } // kept as set on the web
+                        })
+                    })
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
+        )
+    }
+    letGo?.let { a ->
+        AlertDialog(
+            onDismissRequest = { letGo = null },
+            title = { Text("Let ${a.name} go?") },
+            text = { Text("${a.name} leaves the project. Cards given to them stay on the board for someone else.") },
+            confirmButton = { TextButton(onClick = { letGo = null; act(buildJsonObject { put("action", "let_go"); put("id", id); put("agent", a.id) }) }) { Text("Let go") } },
+            dismissButton = { TextButton(onClick = { letGo = null }) { Text("Keep") } },
+        )
+    }
+}
+
+private val planStates = mapOf("drafting" to "Planning its day…", "waiting" to "Plan waiting for you", "approved" to "Plan approved", "declined" to "Plan declined", "idle" to "Nothing planned today")
+private val entryKinds = mapOf("plan" to "Plan", "approved" to "Approved", "declined" to "Declined", "result" to "Card", "report" to "Report", "instruction" to "Instruction", "question" to "Question", "reply" to "Your answer")
+
+/** A text box with Send: a word to a staff member, to the whole team, or an answer to a question. */
+@Composable
+private fun SendBox(label: String, enabled: Boolean, send: (String, () -> Unit) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(text, { text = it.take(2000) }, placeholder = { Text(label) }, minLines = 1, maxLines = 4, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium)
+        SecondaryButton(onClick = { send(text.trim()) { text = "" } }, enabled = enabled && text.isNotBlank(), shape = MaterialTheme.shapes.medium) { Text("Send") }
+    }
+}
+
+/** A project's day: each staff member's plan to approve or decline, their questions, and words to one or to everyone. */
+@Composable
+private fun TodayTab(repo: Repo, pg: ProjectPageDto, onChanged: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var declining by remember { mutableStateOf<TodayDto?>(null) }
+    val id = pg.project.id
+    fun act(body: JsonObject, then: () -> Unit = {}) = scope.launch {
+        busy = true
+        try { repo.api.postJson("/api/projects", body); error = null; onChanged(); then() } catch (e: Exception) { error = e.message }
+        busy = false
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+        error?.let { item { ErrorNote(it); Gap(8.dp) } }
+        if (pg.today.isEmpty()) item {
+            Text("Nobody works here yet. Once you have staff, each plans at the start of its hours (${pg.project.hours.start}–${pg.project.hours.end}), works its cards and reports at the end.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (pg.questions.isNotEmpty()) {
+            item { Text("Questions for you", style = MaterialTheme.typography.labelLarge); Gap(6.dp) }
+            items(pg.questions, key = { "q" + it.id }) { q ->
+                Panel(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(q.who + ": " + q.text, style = MaterialTheme.typography.bodyMedium)
+                        Gap(8.dp)
+                        SendBox("Your answer to ${q.who}…", !busy) { text, done -> act(buildJsonObject { put("action", "reply"); put("id", id); put("question", q.id); put("text", text) }, done) }
+                    }
+                }
+                Gap(8.dp)
+            }
+        }
+        items(pg.today, key = { it.agent }) { t ->
+            val plan = t.plan
+            Panel(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${t.name} · ${t.role}", style = MaterialTheme.typography.titleSmall)
+                            Text(t.hours, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Pill(
+                            if (plan != null) planStates[plan.status] ?: plan.status else if (t.working) "Plans soon" else "Off now",
+                            when (plan?.status) { "approved" -> Tone.Ok; "waiting" -> Tone.Brass; else -> Tone.Neutral },
+                        )
+                    }
+                    if (!plan?.why.isNullOrBlank()) { Gap(6.dp); Text(plan!!.why, style = MaterialTheme.typography.bodyMedium) }
+                    if (t.proposed.isNotEmpty()) {
+                        Gap(6.dp)
+                        t.proposed.forEachIndexed { i, c ->
+                            Text("${i + 1}. " + c.title + (if (c.body.isNotBlank()) " — " + c.body.take(160) else ""), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Gap(8.dp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { act(buildJsonObject { put("action", "approve_plan"); put("id", id); put("agent", t.agent); put("day", pg.day) }) }, enabled = !busy, shape = MaterialTheme.shapes.medium) { Text("Approve ${t.proposed.size}") }
+                            SecondaryButton(onClick = { declining = t }, enabled = !busy, shape = MaterialTheme.shapes.medium) { Text("Decline") }
+                        }
+                    }
+                    Gap(10.dp)
+                    SendBox("Tell ${t.name}…", !busy) { text, done -> act(buildJsonObject { put("action", "instruct"); put("id", id); put("agent", t.agent); put("text", text) }, done) }
+                }
+            }
+            Gap(8.dp)
+        }
+        if (pg.today.isNotEmpty()) item {
+            Text("The whole team", style = MaterialTheme.typography.labelLarge)
+            Gap(6.dp)
+            SendBox("Tell everyone… (read at their next session)", !busy) { text, done -> act(buildJsonObject { put("action", "instruct"); put("id", id); put("text", text) }, done) }
+        }
+    }
+    declining?.let { t ->
+        var why by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { declining = null },
+            title = { Text("Decline ${t.name}’s plan?") },
+            text = {
+                Column {
+                    Text("Its cards are removed. Say why if you like: ${t.name} reads it before planning again.", style = MaterialTheme.typography.bodySmall)
+                    Gap(8.dp)
+                    OutlinedTextField(why, { why = it.take(2000) }, placeholder = { Text("Why (optional)") }, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium)
+                }
+            },
+            confirmButton = { TextButton(onClick = { declining = null; act(buildJsonObject { put("action", "decline_plan"); put("id", id); put("agent", t.agent); put("day", pg.day); put("why", why.trim()) }) }) { Text("Decline") } },
+            dismissButton = { TextButton(onClick = { declining = null }) { Text("Keep") } },
+        )
+    }
 }

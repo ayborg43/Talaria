@@ -252,17 +252,32 @@ func runGateway(c *cli) error {
 		return out
 	}
 	c.rt.SetAgents(agents, c.cfg.ProfileNames) // the agent may suggest one; the user approves each
+	staffing := projectStaffing(c, agents, backends)
+	c.rt.SetStaffing(staffing)
 	// The board: a Ready card that has an agent starts as a background task, and follows it to Review.
 	var board *kanban.Dispatcher
 	if cards := c.rt.Cards(); cards != nil {
 		board = &kanban.Dispatcher{Cards: cards, Jobs: c.rt.Cron, Logf: func(f string, a ...any) { c.log.Warn(fmt.Sprintf(f, a...)) },
-			Known: func(name string) bool {
+			Known: func(gw string, chatID int64, name string) bool {
+				if p, ok := c.rt.Projects().ByChat(gw, chatID); ok { // a project's cards are done by its own staff
+					_, ok := agents.Member(p.ID, name)
+					return ok
+				}
 				for _, n := range c.rt.SavedAgentNames() {
 					if strings.EqualFold(n, name) {
 						return true
 					}
 				}
 				return false
+			},
+			// A project's staff member works within its hours: its cards wait while it is paused or off.
+			Held: func(gw string, chatID int64, name string) bool {
+				p, ok := c.rt.Projects().ByChat(gw, chatID)
+				if !ok {
+					return false
+				}
+				a, ok := agents.Member(p.ID, name)
+				return ok && (a.Paused || !p.HoursOf(a).Within(time.Now()))
 			},
 			// A project runs as many of its cards at once as it allows, and none while it is paused or past its budget.
 			Room: func(gw string, chatID int64) (int, bool) {
@@ -355,6 +370,8 @@ func runGateway(c *cli) error {
 		return digestSrc.build(now.Add(-span), now).Text
 	})
 	routines := &routine.Store{Path: filepath.Join(c.home, "routines.json")}
+	days := &workday{projects: c.rt.Projects(), agents: agents, jobs: c.rt.Cron, logf: func(f string, a ...any) { c.log.Warn(fmt.Sprintf(f, a...)) },
+		open: func(p project.Project) bool { return c.spend.ProjectPaused(p.ID) == nil }}
 	attach := func(s *service, logf func(string, ...any)) (map[string]chat.Command, func(int64), func(int64) int) {
 		note := cronNote
 		taskText := taskNote
@@ -363,6 +380,7 @@ func runGateway(c *cli) error {
 		}
 		runner := &jobRunner{rt: c.rt, backends: backends, envs: s.envs, allowed: s.allowed, note: note, taskNote: taskText, goals: c.rt.Goals(), yolo: c.yolo, sink: s.sink, runs: runs, routines: routines,
 			routine: c.cfg.RoutineProfileName, agents: agents, digest: digestSrc, spend: c.spend}
+		runner.kick = func() { board.Sweep(s.name, s.sched) }
 		s.sched = &cron.Scheduler{
 			Store:    c.rt.Cron,
 			Gateway:  s.name,
@@ -371,7 +389,12 @@ func runGateway(c *cli) error {
 			Activity: s.sink,
 			// A card follows its task, and a card that was waiting for room starts when a task ends or at the next look.
 			OnFinish: board.Finished,
-			OnTick:   func() { board.Sweep(s.name, s.sched) },
+			OnTick: func() {
+				board.Sweep(s.name, s.sched)
+				if s.name == project.Gateway && !pause.Paused() && c.spend.Paused() == nil { // projects live on the web service; nothing new starts while work is paused
+					days.tick(s.sched, time.Now())
+				}
+			},
 			Deliver: func(ctx context.Context, chatID int64, text string) {
 				if s.allowed[chatID] {
 					s.send(ctx, chatID, text)
@@ -672,6 +695,7 @@ func runGateway(c *cli) error {
 			Runs:         runs,
 			Cards:        c.rt.Cards(),
 			Projects:     c.rt.Projects(),
+			Staffing:     c.rt.Staffing(),
 			Usage:        c.ledger,
 			Spend:        c.spend,
 			Home:         c.home,

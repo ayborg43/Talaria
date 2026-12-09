@@ -251,7 +251,7 @@ func (s *Server) applyPersona() {
 	var p *chat.Persona
 	if s.Agents != nil && s.Convos != nil {
 		if id := s.Convos.ActiveAgent(); id != "" {
-			if a, ok := s.Agents.Get(id); ok {
+			if a, ok := s.Agents.Own(id); ok {
 				p = &chat.Persona{Name: a.Name, System: a.System(), Profile: a.Profile, ReadOnly: a.ReadOnly, AllowTool: a.AllowsTool}
 			}
 		}

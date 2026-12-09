@@ -160,6 +160,10 @@ func (s *Server) personasPost(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "that is not an agent")
 		return
 	}
+	if a, ok := s.Agents.Get(in.ID); ok && a.Project != "" { // a project's staff is changed on its project's page
+		fail(w, http.StatusNotFound, "that agent is on a project's staff: change it on the project's page")
+		return
+	}
 	out := map[string]any{"ok": true}
 	switch in.Action {
 	case "save":
@@ -204,7 +208,7 @@ func (s *Server) personasPost(w http.ResponseWriter, r *http.Request) {
 		s.Convos.ForgetAgent(in.ID) // its conversations stay, as ordinary ones
 		s.applyPersona()
 	case "chat":
-		a, ok := s.Agents.Get(in.ID)
+		a, ok := s.Agents.Own(in.ID)
 		if !ok {
 			fail(w, http.StatusNotFound, "there is no such agent")
 			return
@@ -239,7 +243,7 @@ func (s *Server) agentFileGet(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotImplemented, "named agents are not set up here")
 		return
 	}
-	a, ok := s.Agents.Get(strings.TrimSpace(r.URL.Query().Get("id")))
+	a, ok := s.Agents.Own(strings.TrimSpace(r.URL.Query().Get("id")))
 	if !ok {
 		fail(w, http.StatusNotFound, "there is no such agent")
 		return

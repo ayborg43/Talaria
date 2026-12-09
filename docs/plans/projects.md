@@ -109,6 +109,10 @@ as "Marketer") and `Hours *Hours` (nil follows the project's hours). Project age
 **Tests:** roster limits, approval required and shown in full, project agents not offered outside their project,
 untick and edit before approving.
 
+**Built (2026-12-09):** as above, with two changes. The proposal is asked from the project's page ("Employ the staff
+this needs") or hired from the chat with `project_staff`; a project's own background work cannot hire. Staff can be
+paused (their cards wait in Ready). Per-agent `Hours` moved to phase 3, where the workday uses it.
+
 ## Phase 3: The workday
 
 Each agent plans, works and reports, and you can give instructions.
@@ -145,6 +149,25 @@ day-by-day record.
 **Tests:** plan and report jobs follow agents being added and removed; plan prompt contents; proposed cards don't run;
 approve moves them to Ready; instructions are read once; journal retention; nothing runs outside working hours or past
 the budget.
+
+**Built (2026-12-09):** as above, with three changes.
+- No cron jobs per agent: the cron store holds at most 50 jobs, and ten projects of eight staff would need 160. One
+  clock (`cmd/tal/workday.go`) runs on the web scheduler's tick, at most once a minute. A staff member plans once it is
+  within its hours (staggered three minutes each, not in the last half hour), and reports on an approved plan from the
+  end of its day for up to four hours. Each is started as an ordinary background task (`cron.Job.Session` "plan" or
+  "report") only when the project has room, and only once a day (`project_plans`). Nothing starts while work is
+  paused, the project is paused or archived, or its day's limit is used. Cards of staff outside their hours, or paused,
+  wait in Ready.
+- No new board column: a proposed card waits in Backlog with `Card.Proposed`, which the dispatcher never starts.
+  Approving moves the plan's cards to Ready, and declining removes them and tells the agent why. Starting one by hand
+  approves just that card.
+- Staff sessions are private: they get neither your personal notes nor the memory or session_search tools. The
+  instructions you send are trusted and come first. Their own notes, the project notes, the last report and the board's
+  titles are written by agents, so they are labelled as such and mark the run as having read outside content.
+
+The project page has Today (each plan with Approve and Decline, a box to tell one staff member or the whole team),
+Questions for you (with a reply box), a Journal (kept 90 days), and hours and "start plans by themselves" in its
+settings. A staff member can have its own hours. Android has Today and Journal tabs and the same settings.
 
 ## Phase 4: The project page
 

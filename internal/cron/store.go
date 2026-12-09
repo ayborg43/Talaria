@@ -64,6 +64,9 @@ type Job struct {
 	Agent string `json:"agent,omitempty"`
 	// Card is the kanban card (see package kanban) this task works on; the card follows the task.
 	Card string `json:"card,omitempty"`
+	// Session is a project staff member's plan or report session ("plan", "report"; see package project): its prompt
+	// is written when it runs, from the project as it stands then.
+	Session string `json:"session,omitempty"`
 	// Untrusted says the prompt carries something an outside party wrote (a webhook's payload): the run starts as one
 	// that has already read outside content, so anything that could send something out is refused.
 	Untrusted bool `json:"untrusted,omitempty"`
@@ -280,6 +283,8 @@ func checkAddNow(j Job, now time.Time) (Job, error) {
 		return Job{}, errors.New("job has no delivery chat")
 	case !plainName(j.Profile) || !plainName(j.Environment) || !plainName(j.Gateway) || !plainName(j.Routine) || !plainName(j.Parent):
 		return Job{}, errors.New("gateway, profile, environment and routine must be short plain names")
+	case j.Session != "" && j.Session != "plan" && j.Session != "report":
+		return Job{}, fmt.Errorf("unknown session %q", j.Session)
 	case j.TimeoutSec < 0:
 		return Job{}, errors.New("timeout must not be negative")
 	}
