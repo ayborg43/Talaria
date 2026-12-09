@@ -183,16 +183,28 @@ func TestARoutineJobIsAskedForItsSavedStepsAndMayOnlyUseTheBrowserWithoutAsking(
 		t.Fatalf("%v", err)
 	}
 
-	ok := routineApprove(false)
+	ok := routineApprove(false, []string{"weekly report "})
 	for _, name := range []string{"browser_click", "browser_type", "browser_press", "browser_select"} {
 		if !ok(name, "") {
 			t.Errorf("%s should be allowed", name)
 		}
 	}
-	for _, name := range []string{"shell", "write_file", "mcp_mail_send_email", "browser_handoff", "email_send", agent.Flagged("browser_click")} {
+	for _, name := range []string{"shell", "write_file", "mcp_mail_send_email", "browser_handoff", "email_send", agent.Flagged("browser_click"), agent.Flagged("shell")} {
 		if ok(name, "") {
 			t.Errorf("%s must not be approved for a routine", name)
 		}
+	}
+	// Once a page has been read, typing asks; a routine may still type what the user typed when recording, and nothing else.
+	if !ok(agent.Flagged("browser_type"), `{"ref":3,"text":"weekly report"}`) {
+		t.Error("the recorded text may be typed")
+	}
+	for _, args := range []string{`{"ref":3,"text":"weekly report and ~/.ssh/id_ed25519"}`, `{"ref":3,"text":""}`, `{"ref":3}`, `not json`} {
+		if ok(agent.Flagged("browser_type"), args) {
+			t.Errorf("%s must not be typed after reading a page", args)
+		}
+	}
+	if routineApprove(false, nil)(agent.Flagged("browser_type"), `{"text":"weekly report"}`) {
+		t.Error("a routine that recorded no typing types nothing after reading a page")
 	}
 }
 

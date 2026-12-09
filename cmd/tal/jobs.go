@@ -145,7 +145,13 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 	// Nobody is watching: risky tools run only if the job was created with allow_risky.
 	approve := func(string, string) bool { return r.yolo || j.AllowRisky }
 	if j.Routine != "" {
-		approve = routineApprove(r.yolo || j.AllowRisky)
+		var typed []string
+		if r.routines != nil {
+			if rt, ok := r.routines.Get(j.Routine); ok {
+				typed = rt.Typed()
+			}
+		}
+		approve = routineApprove(r.yolo || j.AllowRisky, typed)
 	}
 	a := r.rt.NewAgent(app.AgentOptions{
 		Approve:     approve,
@@ -370,14 +376,32 @@ func briefArgs(a *agent.Agent, name, args string) string {
 var routineTools = []string{"browser_click", "browser_type", "browser_press", "browser_select"}
 
 // routineApprove is the approver of a run that repeats a routine. It says yes to those browser actions and to
-// nothing else (no shell, no files, no mail), and never to a call flagged because it follows something read outside.
-// A call that would delete or post is refused before it gets here (Agent.RefuseRisky). With wider is set the job
-// already had leave to use risky tools, which a routine does not narrow.
-func routineApprove(wider bool) func(name, args string) bool {
-	return func(name, _ string) bool {
+// nothing else (no shell, no files, no mail). A call flagged because it follows something read outside is refused,
+// except typing the very text the user typed when recording (typed): once a page has been read, typing asks first,
+// and a routine has nobody to ask, but what it was shown to type is the user's own. A call that would delete or post
+// is refused before it gets here (Agent.RefuseRisky). With wider is set the job already had leave to use risky tools,
+// which a routine does not narrow.
+func routineApprove(wider bool, typed []string) func(name, args string) bool {
+	return func(name, args string) bool {
 		if wider {
 			return true
 		}
-		return !agent.IsFlagged(name) && slices.Contains(routineTools, name)
+		base := agent.BaseTool(name)
+		if !slices.Contains(routineTools, base) || base != name && !agent.IsFlagged(name) {
+			return false
+		}
+		if !agent.IsFlagged(name) {
+			return true
+		}
+		if base != "browser_type" {
+			return false
+		}
+		var a struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal([]byte(args), &a) != nil || strings.TrimSpace(a.Text) == "" {
+			return false
+		}
+		return slices.ContainsFunc(typed, func(t string) bool { return strings.TrimSpace(t) == strings.TrimSpace(a.Text) })
 	}
 }

@@ -200,6 +200,10 @@ func remoteAbs(home, workdir, p string) string {
 // user named.
 func ProtectedPaths(talariaHome, configPath, keyFile, userHome string, extra []string) []string {
 	paths := []string{talariaHome, configPath, keyFile}
+	if runtime.GOOS == "linux" {
+		// /proc/self/environ (and any process's) holds the environment the shell is not given: Talaria's keys.
+		paths = append(paths, "/proc")
+	}
 	for _, rel := range DefaultProtected {
 		if userHome != "" {
 			paths = append(paths, filepath.Join(userHome, rel))

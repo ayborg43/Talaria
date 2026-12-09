@@ -2,8 +2,9 @@
 // the model and what a watch compares. It is read-only, bounded and
 // server-side safe: only http and https, no logins in URLs, no private or
 // loopback addresses, no numeric-IP tricks, and the host is resolved and
-// checked before anything is fetched. The rules mirror the browser's own
-// safety checks; keep them in step.
+// checked before anything is fetched, and the address actually connected to is
+// checked again (so a name that changes its answer cannot reach this machine).
+// The rules mirror the browser's own safety checks; keep them in step.
 package webfetch
 
 import (
@@ -17,6 +18,8 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"talaria/internal/tool"
@@ -175,7 +178,7 @@ func fetchBody(ctx context.Context, raw string) ([]byte, error) {
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/*;q=0.9,*/*;q=0.1")
 	// Every redirect hop is checked again, strictly: a public page must not
 	// be able to send the reader on to this machine or a private network.
-	client := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	client := &http.Client{Transport: transportFor(req), CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return errors.New("the page redirected too many times")
 		}
@@ -211,11 +214,102 @@ func fetchBody(ctx context.Context, raw string) ([]byte, error) {
 	return body, nil
 }
 
-// RegisterTools adds the page reader and the search: public pages only, no approval needed.
+// checkedTransport connects only to public addresses. The name was checked before the request, but it is looked up
+// again to connect, and a name that answers with a public address the first time and a private one the second
+// (DNS rebinding) would otherwise reach this machine or the cloud's metadata service. So the address actually
+// dialled is checked as well, for the first request and every redirect.
+var checkedTransport = func() *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil // a proxied fetch goes through transportFor's other branch
+	d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: dialControl}
+	tr.DialContext = d.DialContext
+	tr.MaxIdleConns = 4
+	tr.IdleConnTimeout = 30 * time.Second
+	return tr
+}()
+
+// dialControl refuses a connection to a private address, whatever name led there.
+func dialControl(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return fmt.Errorf("the address %s could not be checked, so it was not connected to", address)
+	}
+	if !testAllowPrivate && privateAddr(ap.Addr()) {
+		return fmt.Errorf("%s is on this machine or a private network, which pages are not fetched from", ap.Addr())
+	}
+	return nil
+}
+
+// transportFor is the checked transport, unless the environment names a proxy for this address: then the proxy
+// connects, and only the names are checked here (the proxy is often on a private network itself).
+func transportFor(req *http.Request) http.RoundTripper {
+	if p, err := http.ProxyFromEnvironment(req); err == nil && p != nil {
+		return http.DefaultTransport
+	}
+	return checkedTransport
+}
+
+// hostSet is the sites one conversation has read pages from, or been given in search results.
+type hostSet struct {
+	mu    sync.Mutex
+	hosts map[string]bool
+}
+
+func (s *hostSet) add(h string) {
+	if h == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hosts == nil {
+		s.hosts = map[string]bool{}
+	}
+	s.hosts[h] = true
+}
+
+func (s *hostSet) has(h string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hosts[h]
+}
+
+// hostOf is an address's host, lower-case, or "" if it has none.
+func hostOf(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+}
+
+// sendsOut says whether fetching this address could carry something out of the conversation: after outside content
+// has been read, a page can ask for its text (or a file's) to be put in the next address. A site not read from before,
+// or any query string, could carry it; reading on at a site already open, from a plain path, is let through, as the
+// browser does.
+func (s *hostSet) sendsOut(raw json.RawMessage) bool {
+	var a struct {
+		URL string `json:"url"`
+	}
+	if json.Unmarshal(raw, &a) != nil {
+		return true
+	}
+	u, err := url.Parse(strings.TrimSpace(a.URL))
+	if err != nil || u.Hostname() == "" {
+		return true
+	}
+	return u.RawQuery != "" || !s.has(hostOf(a.URL))
+}
+
+// RegisterTools adds the page reader and the search: public pages only. Both bring in text an attacker could have
+// written, so after either has run, anything that could send something out asks first; a fetch of a new site or of
+// an address with a query string counts as sending out. Call it once per conversation: the sites seen are its own.
 func RegisterTools(r *tool.Registry) {
-	registerSearch(r)
+	seen := &hostSet{}
+	registerSearch(r, seen)
 	r.Register(tool.Tool{
-		Name: "web_fetch",
+		Untrusted: true,
+		Egress:    seen.sendsOut,
+		Name:      "web_fetch",
 		Description: "Read one public web page as text: headlines, prices, availability. " +
 			"Only public http(s) pages; logins, private networks and files are refused. " +
 			"Pair with watch_create to be told when the page changes.",
@@ -227,7 +321,11 @@ func RegisterTools(r *tool.Registry) {
 			if err := json.Unmarshal(raw, &a); err != nil {
 				return "", err
 			}
-			return Fetch(context.Background(), strings.TrimSpace(a.URL))
+			text, err := Fetch(context.Background(), strings.TrimSpace(a.URL))
+			if err == nil {
+				seen.add(hostOf(a.URL))
+			}
+			return text, err
 		},
 	})
 }

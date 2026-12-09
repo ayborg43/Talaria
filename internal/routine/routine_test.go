@@ -155,3 +155,10 @@ func TestClickingAFieldAndTypingInItIsOneStep(t *testing.T) {
 		t.Fatalf("%+v", steps)
 	}
 }
+
+func TestTypedLeavesOutWhatWasPrivate(t *testing.T) {
+	r := Routine{Steps: []Step{{Kind: Type, Text: "report"}, {Kind: Type, Secret: true}, {Kind: Type, Text: "  "}, {Kind: Click, Text: "x"}}}
+	if got := r.Typed(); len(got) != 1 || got[0] != "report" {
+		t.Fatalf("%q", got)
+	}
+}

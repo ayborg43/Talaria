@@ -361,6 +361,17 @@ func (s *Store) Remove(id string) error {
 	return s.save(keep)
 }
 
+// Typed is the text the user typed in the routine's steps, apart from anything private (which was never kept).
+func (r Routine) Typed() []string {
+	var out []string
+	for _, s := range r.Steps {
+		if s.Kind == Type && !s.Secret && strings.TrimSpace(s.Text) != "" {
+			out = append(out, s.Text)
+		}
+	}
+	return out
+}
+
 // Prompt is what the model is asked each time the routine runs. It is written from the steps, so editing a routine
 // changes what the next run does.
 func (r Routine) Prompt() string {

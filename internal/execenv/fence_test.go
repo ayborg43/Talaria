@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -452,5 +453,9 @@ func TestProtectedPathsCoverTalariaAndTheUsualCredentialPlaces(t *testing.T) {
 		if g == "" {
 			t.Fatal("empty path")
 		}
+	}
+	hasProc := slices.Contains(got, "/proc")
+	if hasProc != (runtime.GOOS == "linux") {
+		t.Errorf("/proc (where any process's environment can be read) is fenced on Linux only: %v", got)
 	}
 }

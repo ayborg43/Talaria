@@ -97,10 +97,13 @@ func Register(r *tool.Registry, m *Manager, owner string, opts ...Option) {
 		Schema: obj(refProp+`,"text":{"type":"string"},"append":{"type":"boolean","description":"add to the existing text instead of replacing it"},`+
 			`"submit":{"type":"boolean","description":"press Enter afterwards"}`, "ref", "text"),
 		NeedsApproval: true,
-		RiskFor:       t.postsHere,
-		Describe:      t.describeType,
-		LogArgs:       t.logType,
-		Run:           t.typeText,
+		// Typing is how a page's text, or a file's, gets into a form that sends it: after outside content it asks.
+		// Clicks and keys only send what was typed, so they do not.
+		Egress:   tool.Always,
+		RiskFor:  t.postsHere,
+		Describe: t.describeType,
+		LogArgs:  t.logType,
+		Run:      t.typeText,
 	})
 	reg(tool.Tool{
 		Name:          "browser_press",
