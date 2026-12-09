@@ -169,6 +169,23 @@ data class BoardDto(
     val waits: Map<String, List<String>> = emptyMap(), val max_after: Int = 5,
 )
 
+/** A project: work kept apart, with its own brief, board, folder and daily budget, and how its day is going. */
+@Serializable
+data class ProjectDto(
+    val id: String = "", val name: String = "", val brief: String = "", val status: String = "active",
+    val spend_per_day: Double = 0.0, val running: Int = 2, val spent_today: Double = 0.0,
+    val cards: Int = 0, val running_now: Int = 0, val waiting: Int = 0,
+)
+
+@Serializable
+data class ProjectsDto(
+    val available: Boolean = false, val projects: List<ProjectDto> = emptyList(), val project: String = "",
+    val max_projects: Int = 10, val max_running: Int = 3, val max_brief: Int = 4000, val max_spend_per_day: Double = 1000.0,
+)
+
+@Serializable data class FeedEntry(val at: String = "", val text: String = "")
+@Serializable data class ProjectPageDto(val project: ProjectDto = ProjectDto(), val feed: List<FeedEntry> = emptyList(), val folder: String = "")
+
 @Serializable data class AgendaItem(val title: String = "", val start: String = "", val end: String = "", val allDay: Boolean = false, val where: String = "", val calendar: String = "")
 @Serializable data class MailItem(val id: Long = 0, val from: String = "", val subject: String = "", val at: String = "", val unread: Boolean = false, val needs: Boolean = false, val why: String = "")
 @Serializable data class MailDto(val items: List<MailItem> = emptyList(), val unread: Int = 0)

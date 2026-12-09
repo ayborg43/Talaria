@@ -11,6 +11,7 @@ import (
 	"talaria/internal/execenv"
 	"talaria/internal/kanban"
 	"talaria/internal/persona"
+	"talaria/internal/project"
 )
 
 func TestACardsTaskWorksAsItsSavedAgent(t *testing.T) {
@@ -82,5 +83,39 @@ func TestACardsTaskIsHandedWhatEarlierCardsReported(t *testing.T) {
 	}
 	if len(model.user) == 0 || !strings.Contains(model.user[0], "Card: write it up") || !strings.Contains(model.user[0], "ABC 10:00 is cheapest") {
 		t.Fatalf("the task was not handed the earlier report: %q", model.user)
+	}
+}
+
+func TestAProjectsTaskRunsInItsProject(t *testing.T) {
+	home := t.TempDir()
+	model := &spy{reply: "done"}
+	projects := &project.Store{Path: filepath.Join(home, "sessions.db")}
+	rt := app.Open(app.Config{Home: home, Provider: model, Model: "m", Env: execenv.Local{}, Projects: projects})
+	t.Cleanup(rt.Close)
+	p, err := projects.Add(project.Project{Name: "Acme", Brief: "We sell shoes online.", SpendPerDay: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &jobRunner{rt: rt, allowed: map[int64]bool{1: true}, agents: &persona.Store{Path: filepath.Join(home, "agents.json")}}
+	job := cron.Job{ID: "jp", Kind: cron.KindTask, Prompt: "Card: find suppliers", Gateway: "web", ChatID: p.ChatID}
+	if _, err := r.run(context.Background(), job); err != nil {
+		t.Fatalf("a project's task did not run: %v", err)
+	}
+	if len(model.system) != 1 || !strings.Contains(model.system[0], `project "Acme"`) || !strings.Contains(model.system[0], "We sell shoes online.") {
+		t.Fatalf("the task was not told its project: %q", model.system)
+	}
+	if strings.Contains(strings.Join(model.tools[0], ","), "project_create") {
+		t.Fatal("a project's task may make projects")
+	}
+	// Another chat that is neither allowed nor a project is still dropped.
+	if _, err := r.run(context.Background(), cron.Job{ID: "jx", Kind: cron.KindTask, Prompt: "x", Gateway: "web", ChatID: p.ChatID + 1}); err != cron.ErrDrop {
+		t.Fatalf("an unknown chat: %v", err)
+	}
+	projects.Update(p.ID, func(x *project.Project) { x.Status = project.Paused })
+	if _, err := r.run(context.Background(), job); err == nil || !strings.Contains(err.Error(), "paused") {
+		t.Fatalf("a paused project's task ran: %v", err)
+	}
+	if model.calls() != 1 {
+		t.Fatalf("the model was called %d times", model.calls())
 	}
 }

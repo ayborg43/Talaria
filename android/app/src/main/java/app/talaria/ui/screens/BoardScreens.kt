@@ -72,6 +72,13 @@ private val columnNotes = mapOf(
     "done" to "Looked at and closed.",
 )
 
+/** The board's address: the web conversation's own, or a project's. */
+internal fun boardPath(project: String) = if (project.isEmpty()) "/api/board" else "/api/board?project=" + java.net.URLEncoder.encode(project, "UTF-8")
+
+/** A board request with the project it is for, when it is a project's. */
+internal fun withProject(body: JsonObject, project: String): JsonObject =
+    if (project.isEmpty()) body else JsonObject(body + ("project" to kotlinx.serialization.json.JsonPrimitive(project)))
+
 /** The name a card's agent is shown by. */
 internal fun agentLabel(agent: String, main: String) = when {
     agent.isBlank() -> "No agent yet"
@@ -85,22 +92,22 @@ internal fun agentLabel(agent: String, main: String) = when {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun BoardTab(repo: Repo, onWatch: (String) -> Unit, onOpenCard: (CardDto) -> Unit, onNewCard: () -> Unit) {
-    val board = rememberPolled(4000, "board") { repo.api.getJson<BoardDto>("/api/board") }
+internal fun BoardTab(repo: Repo, onWatch: (String) -> Unit, onOpenCard: (CardDto) -> Unit, onNewCard: () -> Unit, project: String = "") {
+    val board = rememberPolled(4000, "board$project") { repo.api.getJson<BoardDto>(boardPath(project)) }
     val scope = rememberCoroutineScope()
     var failure by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
 
     fun act(body: JsonObject, done: String? = null) = scope.launch {
-        try { repo.api.postJson("/api/board", body); note = done; failure = null; board.refresh() } catch (e: Exception) { failure = e.message }
+        try { repo.api.postJson("/api/board", withProject(body, project)); note = done; failure = null; board.refresh() } catch (e: Exception) { failure = e.message }
     }
     fun move(c: CardDto, column: String, done: String? = null) = act(buildJsonObject { put("action", "move"); put("id", c.id); put("column", column) }, done)
 
     val b = board.value
     // The board widget on the home screen shows the same counts: hand it these instead of making it ask again.
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    androidx.compose.runtime.LaunchedEffect(b) { if (b != null) app.talaria.widget.BoardWidget.pushBoard(ctx, b) }
+    androidx.compose.runtime.LaunchedEffect(b) { if (b != null && project.isEmpty()) app.talaria.widget.BoardWidget.pushBoard(ctx, b) }
     PullToRefreshBox(refreshing, onRefresh = { scope.launch { refreshing = true; board.refresh(); kotlinx.coroutines.delay(500); refreshing = false } }, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             item {
@@ -200,8 +207,8 @@ private fun CardRow(
 /** Make or change a card: what it is, who does it, and whether its task may use tools that normally ask first. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun CardFormScreen(repo: Repo, card: CardDto?, onDone: () -> Unit, onWatch: (String) -> Unit, modifier: Modifier = Modifier) {
-    val meta = rememberPolled(0, "board-meta") { repo.api.getJson<BoardDto>("/api/board") }
+fun CardFormScreen(repo: Repo, card: CardDto?, onDone: () -> Unit, onWatch: (String) -> Unit, modifier: Modifier = Modifier, project: String = "") {
+    val meta = rememberPolled(0, "board-meta$project") { repo.api.getJson<BoardDto>(boardPath(project)) }
     var title by remember { mutableStateOf(card?.title.orEmpty()) }
     var body by remember { mutableStateOf(card?.body.orEmpty()) }
     var agent by remember { mutableStateOf(card?.agent.orEmpty()) }
@@ -219,7 +226,7 @@ fun CardFormScreen(repo: Repo, card: CardDto?, onDone: () -> Unit, onWatch: (Str
         busy = true; error = null
         scope.launch { try { block(); onDone() } catch (e: Exception) { error = e.message }; busy = false }
     }
-    suspend fun post(vararg pairs: Pair<String, Any>) = repo.api.postJson("/api/board", buildJsonObject {
+    suspend fun post(vararg pairs: Pair<String, Any>) = repo.api.postJson("/api/board", withProject(buildJsonObject {
         pairs.forEach { (k, v) ->
             when (v) {
                 is Boolean -> put(k, v)
@@ -227,7 +234,7 @@ fun CardFormScreen(repo: Repo, card: CardDto?, onDone: () -> Unit, onWatch: (Str
                 else -> put(k, v.toString())
             }
         }
-    })
+    }, project))
     suspend fun saveEdit() { post("action" to "edit", "id" to card!!.id, "title" to title.trim(), "body" to body.trim(), "agent" to agent, "allow_risky" to risky, "after" to after) }
 
     Column(modifier.fillMaxSize()) {

@@ -20,7 +20,10 @@ type Dispatcher struct {
 	// Known says whether a saved agent of that name exists now. It is asked at each start, so one removed in the app
 	// stops its cards rather than quietly running them as something else.
 	Known func(name string) bool
-	Logf  func(format string, args ...any)
+	// Room says how many of a chat's cards may run at once, for a chat that sets its own number (a project, which
+	// may also be paused or past its budget: 0). Nil, or false, leaves only the usual limit of tasks per chat.
+	Room func(gateway string, chatID int64) (int, bool)
+	Logf func(format string, args ...any)
 
 	mu sync.Mutex
 }
@@ -57,11 +60,25 @@ func (d *Dispatcher) Sweep(gateway string, ctl cron.Control) {
 		d.logf("kanban: %v", err)
 		return
 	}
+	running := map[int64]int{} // cards running now, by chat, for chats that set their own room
+	if d.Room != nil {
+		if rc, err := d.Cards.RunningCards(gateway); err == nil {
+			for _, c := range rc {
+				running[c.ChatID]++
+			}
+		}
+	}
 	full := map[int64]bool{}              // chats that have no room for another task just now
 	boards := map[int64]map[string]Card{} // read once a sweep, and only for chats with a card that waits on others
 	for _, c := range cards {
 		if full[c.ChatID] {
 			continue
+		}
+		if d.Room != nil {
+			if room, ok := d.Room(gateway, c.ChatID); ok && running[c.ChatID] >= room {
+				full[c.ChatID] = true // it stays Ready: paused, out of budget, or as many running as it allows
+				continue
+			}
 		}
 		if c.Agent != Main && (d.Known == nil || !d.Known(c.Agent)) {
 			d.Cards.Settle(c.ID, StatusFailed, fmt.Sprintf("There is no saved agent called %q any more. Pick another one and move the card to Ready again.", c.Agent))
@@ -100,6 +117,7 @@ func (d *Dispatcher) Sweep(gateway string, ctl cron.Control) {
 			if err := d.Cards.Attach(claimed.ID, j.ID); err != nil {
 				d.logf("kanban: %v", err)
 			}
+			running[c.ChatID]++
 		case cron.IsBusy(err):
 			d.Cards.Unclaim(claimed.ID)
 			full[c.ChatID] = true

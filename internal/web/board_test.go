@@ -30,7 +30,7 @@ func boardRig(t *testing.T) (*rig, *int, *[]string) {
 	kicks, stops := new(int), new([]string)
 	r.srv.Sources.Board = &BoardHooks{
 		Kick: func() { *kicks++ },
-		Stop: func(job string) bool { *stops = append(*stops, job); return true },
+		Stop: func(_ int64, job string) bool { *stops = append(*stops, job); return true },
 	}
 	return r, kicks, stops
 }

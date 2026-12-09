@@ -26,6 +26,7 @@ import (
 	"talaria/internal/notify"
 	"talaria/internal/persona"
 	"talaria/internal/phone"
+	"talaria/internal/project"
 	"talaria/internal/provider"
 	"talaria/internal/skill"
 	"talaria/internal/tool"
@@ -117,6 +118,11 @@ func (rt *Runtime) baseTools(o AgentOptions, sessions *memory.Sessions, sessionI
 			// chat without a scheduler (the command line): nothing there would ever start a card.
 			Create: !o.NoCron && ctl != nil,
 		})
+	}
+	if o.ChatID != 0 && rt.cfg.Projects != nil {
+		// Only a person's own chat may make one: work started from a project's board, or any job, only reads them.
+		_, inProject := rt.cfg.Projects.ByChat(o.gatewayOrDefault(), o.ChatID)
+		project.RegisterTools(tools, rt.cfg.Projects, !o.NoCron && !inProject)
 	}
 	rt.mcp.Register(tools)
 	if rt.cfg.Calendars != nil {
@@ -234,6 +240,9 @@ func (rt *Runtime) offerBrowser(ag *agent.Agent, env execenv.Env) {
 // browserFor returns the browser manager for env, creating it on first use, or
 // nil when the browser is not offered there.
 func (rt *Runtime) browserFor(env execenv.Env) *browser.Manager {
+	if in, ok := env.(interface{ Inner() execenv.Env }); ok {
+		env = in.Inner() // a project's folder is in an environment: the browser is that environment's
+	}
 	starter, ok := env.(execenv.Starter)
 	if !ok {
 		return nil
@@ -318,6 +327,9 @@ func (rt *Runtime) follow(ag *agent.Agent, env execenv.Env) {
 // environmentNote tells the model where its shell and file tools run, when that
 // is not the machine the user is on, so it does not mistake one for the other.
 func environmentNote(env execenv.Env) string {
+	if r, ok := env.(*execenv.Rooted); ok {
+		return "This work is for a project. Your file tools read and write only in its folder (" + r.Root + "), and a relative path starts there; shell commands start there too. Keep the project's files in it."
+	}
 	if !env.Remote() {
 		return ""
 	}

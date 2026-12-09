@@ -48,6 +48,7 @@ import (
 	"talaria/internal/kanban"
 	"talaria/internal/mcp"
 	"talaria/internal/phone"
+	"talaria/internal/project"
 	"talaria/internal/provider"
 	"talaria/internal/usage"
 	"talaria/internal/vault"
@@ -277,10 +278,11 @@ func (c *cli) setupModel(gateway bool) (err error) {
 	}
 	appCfg := app.Config{Home: c.home, Provider: p, Model: res.Model, MCP: c.servers, Subagents: c.cfg.Subagents, Env: env, Guard: guarded, Fence: buildFence(c.cfg, c.cfgPath, c.home), Calendars: calSvc, Mail: mailSvc, X: xSvc, Maps: geoSvc, Ask: askMode(c.cfg, c.getenv), SocialSites: c.cfg.Policy.SocialSites, TrustOutsideContent: !c.cfg.Policy.GuardUntrusted(), ModelCallsPerHour: c.cfg.Limits.ModelCalls(), ContextChars: c.cfg.Limits.Context(), SpendGate: c.spend.Check, Log: c.log,
 		Browser: browserConfig(c.cfg), Goals: &goal.Store{Path: filepath.Join(c.home, "sessions.db")},
-		Watches: &watch.Store{Path: filepath.Join(c.home, "sessions.db")},
-		Ideas:   &idea.Store{Path: filepath.Join(c.home, "sessions.db")},
-		Cards:   &kanban.Store{Path: filepath.Join(c.home, "sessions.db")},
-		Choices: &choice.Store{Path: filepath.Join(c.home, "sessions.db")},
+		Watches:  &watch.Store{Path: filepath.Join(c.home, "sessions.db")},
+		Ideas:    &idea.Store{Path: filepath.Join(c.home, "sessions.db")},
+		Cards:    &kanban.Store{Path: filepath.Join(c.home, "sessions.db")},
+		Projects: &project.Store{Path: filepath.Join(c.home, "sessions.db")},
+		Choices:  &choice.Store{Path: filepath.Join(c.home, "sessions.db")},
 		Files: &files.Store{Dir: filepath.Join(c.home, "files"),
 			MaxTotalBytes: files.QuotaBytes(c.cfg.Files.MaxTotalMB),
 			Retention:     time.Duration(files.ClampRetention(c.cfg.Files.RetentionHours)) * time.Hour}}

@@ -601,7 +601,7 @@ async function loadAgentsPage() {
   if (!body.children.length) body.replaceChildren(h('div', { class: 'skeleton' }));
   try {
     loadSuggestions(); loadRecipes().then(() => { if (S.tab === 'agents' && S.tasksView === 'next') renderAgentsPage(); });
-    const [d, c] = await Promise.all([api('/api/agents'), api('/api/control'), loadRuns(), loadRoutines(), loadPersonas(), api('/api/board').then(boardTake).catch((e) => { if (e instanceof AuthError) throw e; })]);
+    const [d, c] = await Promise.all([api('/api/agents'), api('/api/control'), loadRuns(), loadRoutines(), loadPersonas(), (useBoard(''), api('/api/board')).then((b) => { if (!BOARD.project) boardTake(b); }).catch((e) => { if (e instanceof AuthError) throw e; })]);
     recentAgents = d.recent || []; standing = d.jobs || []; doneTasks = d.tasks || []; ctl = c; S.paused = c.paused;
   } catch (e) { if (e instanceof AuthError) return; toast(e.message); }
   renderAgentsPage();
@@ -888,19 +888,20 @@ async function reconnect() {
 }
 
 // ---------- tabs ----------
-const TABS = ['chat', 'today', 'make', 'agents', 'settings'];
+const TABS = ['chat', 'today', 'make', 'agents', 'projects', 'settings'];
 function route() {
   let [tab, sub = ''] = location.hash.slice(1).split('/');
   if (tab === 'needs' || tab === 'control') tab = 'agents'; // those screens live there now
   if (!TABS.includes(tab)) tab = 'chat';
   S.tab = tab;
-  S.sub = tab === 'settings' && SETTINGS_PAGES.some((p) => p.id === sub) ? sub : '';
+  S.sub = tab === 'settings' && SETTINGS_PAGES.some((p) => p.id === sub) ? sub : tab === 'projects' ? decodeURIComponent(sub) : '';
   for (const t of TABS) $('#screen-' + t).hidden = t !== tab;
   $$('#tabs a').forEach((a) => (a.getAttribute('data-tab') === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   if (tab === 'today') loadToday();
   if (tab === 'make') loadMake();
   if (tab === 'chat') loadSuggestions();
   if (tab === 'agents') loadAgentsPage();
+  if (tab === 'projects') loadProjects();
   if (tab === 'settings') { if (S.settings) renderSettings(); loadSettings(); }
   if (tab === 'chat') { S.pinned = true; toBottom(); }
 }
@@ -920,7 +921,7 @@ $('#today-refresh').addEventListener('click', () => loadToday(true));
 $('#make-refresh').addEventListener('click', () => loadMake());
 
 function setup(text, hint) {
-  return h('div', { class: 'card' }, h('div', { class: 'row' }, h('span', { class: 'tag' }, icon('info')), h('span', { class: 'grow' }, h('span', { class: 't', text }), h('span', { class: 's', text: hint }))));
+  return h('div', { class: 'card' }, h('div', { class: 'row' }, h('span', { class: 'tag' }, icon('info')), h('span', { class: 'grow' }, h('span', { class: 't', text }), h('span', { class: 's setup-hint', text: hint }))));
 }
 function renderToday() {
   const d = S.today; if (!d || S.tab !== 'today') return;
@@ -940,7 +941,7 @@ function renderToday() {
     const ev = (d.agenda || []).map((e) => ({ ...e, s: new Date(e.start), e: new Date(e.end) })).sort((a, b) => a.s - b.s);
     const timed = ev.filter((e) => !e.allDay), allDay = ev.filter((e) => e.allDay);
     out.push(hero(timed, now));
-    const card = h('div', { class: 'card' }, h('h2', null, 'Today', h('small', { text: `${ev.length} event${ev.length === 1 ? '' : 's'} · read-only` })));
+    const card = h('div', { class: 'card' }, h('h2', null, 'Calendar', h('small', { text: `${ev.length} event${ev.length === 1 ? '' : 's'} · read-only` })));
     if (allDay.length) card.append(h('div', { class: 'allday' }, allDay.map((e) => h('span', { class: 'pill brass', text: e.title }))));
     let marked = false;
     const nowRow = () => h('div', { class: 'nowline' }, h('span', { text: fmtTime(now) }), h('i'), h('b', { text: 'NOW' }));

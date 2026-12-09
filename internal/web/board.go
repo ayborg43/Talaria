@@ -6,14 +6,16 @@ import (
 	"strings"
 
 	"talaria/internal/kanban"
+	"talaria/internal/project"
 )
 
 // BoardHooks connect the board to what runs its cards.
 type BoardHooks struct {
 	// Kick starts the Ready cards that can be started now. Nil leaves that to the scheduler's next look.
 	Kick func()
-	// Stop asks for a running card's task to be cancelled, and says whether it was.
-	Stop func(job string) bool
+	// Stop asks for a running card's task, in a chat (the web conversation's or a project's), to be cancelled, and
+	// says whether it was.
+	Stop func(chatID int64, job string) bool
 }
 
 func (s *Server) boardOn() bool { return s.Cards != nil }
@@ -29,8 +31,23 @@ func (s *Server) savedAgentNames() []string {
 	return names
 }
 
-func (s *Server) boardState() (map[string]any, error) {
-	cards, err := s.Cards.List("web", ChatID)
+// boardChat is the chat whose board a request means: the web conversation's own, or a project's.
+func (s *Server) boardChat(projectID string) (int64, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return ChatID, nil
+	}
+	if s.Projects == nil {
+		return 0, project.ErrNoProject
+	}
+	p, err := s.Projects.Get(projectID)
+	if err != nil {
+		return 0, err
+	}
+	return p.ChatID, nil
+}
+
+func (s *Server) boardState(chat int64) (map[string]any, error) {
+	cards, err := s.Cards.List("web", chat)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +70,12 @@ func (s *Server) boardGet(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"available": false, "columns": kanban.Columns, "cards": []kanban.Card{}, "agents": []string{}})
 		return
 	}
-	st, err := s.boardState()
+	chat, err := s.boardChat(r.URL.Query().Get("project"))
+	if err != nil {
+		fail(w, http.StatusNotFound, err.Error())
+		return
+	}
+	st, err := s.boardState(chat)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "the board could not be read")
 		return
@@ -81,12 +103,19 @@ func (s *Server) boardPost(w http.ResponseWriter, r *http.Request) {
 		AllowRisky *bool   `json:"allow_risky"`
 		// After is the cards this one runs after; left out, an edit keeps them.
 		After *[]string `json:"after"`
+		// Project is the project whose board this is; empty is the web conversation's own.
+		Project string `json:"project"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
 	if !s.boardOn() {
 		fail(w, http.StatusNotImplemented, "the board is not set up here")
+		return
+	}
+	chat, err := s.boardChat(in.Project)
+	if err != nil {
+		fail(w, http.StatusNotFound, err.Error())
 		return
 	}
 	saved := s.savedAgentNames()
@@ -109,7 +138,6 @@ func (s *Server) boardPost(w http.ResponseWriter, r *http.Request) {
 		}
 		return *in.After
 	}
-	var err error
 	var card kanban.Card
 	switch in.Action {
 	case "add":
@@ -118,12 +146,12 @@ func (s *Server) boardPost(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "a new card goes to backlog or ready")
 			return
 		}
-		card, err = s.Cards.Add("web", ChatID, kanban.Card{Title: str(in.Title), Body: str(in.Body), Column: col, Agent: agent(), AllowRisky: in.AllowRisky != nil && *in.AllowRisky, After: after()})
+		card, err = s.Cards.Add("web", chat, kanban.Card{Title: str(in.Title), Body: str(in.Body), Column: col, Agent: agent(), AllowRisky: in.AllowRisky != nil && *in.AllowRisky, After: after()})
 		if err == nil && card.Column == kanban.Ready {
 			s.boardKick()
 		}
 	case "edit":
-		card, err = s.Cards.Edit("web", ChatID, in.ID, func(c *kanban.Card) {
+		card, err = s.Cards.Edit("web", chat, in.ID, func(c *kanban.Card) {
 			if in.Title != nil {
 				c.Title = *in.Title
 			}
@@ -142,7 +170,7 @@ func (s *Server) boardPost(w http.ResponseWriter, r *http.Request) {
 		})
 	case "move":
 		if strings.EqualFold(strings.TrimSpace(in.Column), kanban.Ready) && (in.Agent != nil || in.AllowRisky != nil) {
-			if _, err = s.Cards.Edit("web", ChatID, in.ID, func(c *kanban.Card) {
+			if _, err = s.Cards.Edit("web", chat, in.ID, func(c *kanban.Card) {
 				if in.Agent != nil {
 					c.Agent = agent()
 				}
@@ -153,24 +181,24 @@ func (s *Server) boardPost(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		card, err = s.Cards.Move("web", ChatID, in.ID, in.Column)
+		card, err = s.Cards.Move("web", chat, in.ID, in.Column)
 		if err == nil && card.Column == kanban.Ready {
 			s.boardKick()
 		}
 	case "stop":
-		c, gerr := s.Cards.Get("web", ChatID, in.ID)
+		c, gerr := s.Cards.Get("web", chat, in.ID)
 		switch {
 		case gerr != nil:
 			err = gerr
 		case c.Column != kanban.Running:
 			fail(w, http.StatusBadRequest, "that is not running")
 			return
-		case s.Sources.Board == nil || s.Sources.Board.Stop == nil || c.Job == "" || !s.Sources.Board.Stop(c.Job):
+		case s.Sources.Board == nil || s.Sources.Board.Stop == nil || c.Job == "" || !s.Sources.Board.Stop(chat, c.Job):
 			fail(w, http.StatusBadRequest, "its task could not be stopped just now: it may have just finished, or has not started yet")
 			return
 		}
 	case "remove":
-		err = s.Cards.Delete("web", ChatID, in.ID)
+		err = s.Cards.Delete("web", chat, in.ID)
 	default:
 		fail(w, http.StatusBadRequest, "that is not something the board does")
 		return
@@ -183,7 +211,7 @@ func (s *Server) boardPost(w http.ResponseWriter, r *http.Request) {
 		fail(w, code, err.Error())
 		return
 	}
-	st, serr := s.boardState()
+	st, serr := s.boardState(chat)
 	if serr != nil {
 		fail(w, http.StatusInternalServerError, "the board could not be read")
 		return

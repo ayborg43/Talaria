@@ -21,6 +21,7 @@ import (
 	"talaria/internal/gateway/chat"
 	"talaria/internal/goal"
 	"talaria/internal/persona"
+	"talaria/internal/project"
 )
 
 // gatewayJobTargets says which profiles and environments a job scheduled from a
@@ -73,8 +74,24 @@ type jobRunner struct {
 }
 
 func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
-	if !r.allowed[j.ChatID] { // private chat ID == user ID; the owner was removed from the allowlist
+	proj, inProject := r.rt.Projects().ByChat(j.Gateway, j.ChatID) // a project's work runs in a chat of its own
+	if !r.allowed[j.ChatID] && !inProject {                        // private chat ID == user ID; the owner was removed from the allowlist
 		return "", cron.ErrDrop
+	}
+	if inProject {
+		held := error(nil)
+		if proj.Status != project.Active {
+			held = fmt.Errorf("the project %q is %s, so its work does not start; set it active again in the project's settings", proj.Name, proj.Status)
+		} else if err := r.spend.ProjectPaused(proj.ID); err != nil {
+			held = err
+		}
+		if held != nil {
+			if j.Kind == cron.KindTask {
+				return "", cron.Final(held)
+			}
+			return cron.Silent, nil
+		}
+		ctx = provider.WithLabel(ctx, provider.Label{Project: proj.ID}) // what it costs counts against the project's limit
 	}
 	if j.Kind == cron.KindWatch {
 		return r.runWatch(ctx, j)
@@ -141,6 +158,9 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 	if named != nil { // it changes how the agent works, never what it may do
 		note += "\n\n" + named.System()
 	}
+	if inProject {
+		note += "\n\n" + projectNote(proj)
+	}
 
 	// Nobody is watching: risky tools run only if the job was created with allow_risky.
 	approve := func(string, string) bool { return r.yolo || j.AllowRisky }
@@ -186,6 +206,17 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 	}
 	if backend != nil {
 		a.Provider, a.Model = backend.Provider, backend.Model
+	}
+	if inProject { // its files are kept in the project's own folder, wherever it runs
+		base := env
+		if base == nil {
+			base = r.rt.Env()
+		}
+		if base != nil {
+			if rooted, err := execenv.NewRooted(base, proj.Folder()); err == nil {
+				env = rooted
+			}
+		}
 	}
 	if env != nil {
 		r.rt.UseEnvironment(a, env)
@@ -412,4 +443,13 @@ func routineApprove(wider bool, typed []string) func(name, args string) bool {
 		}
 		return slices.ContainsFunc(typed, func(t string) bool { return strings.TrimSpace(t) == strings.TrimSpace(a.Text) })
 	}
+}
+
+// projectNote tells a project's task which project it works for, and what the project is about.
+func projectNote(p project.Project) string {
+	note := fmt.Sprintf("This work is for the project %q, one of the user's projects. Its files are kept in its own folder.", p.Name)
+	if p.Brief != "" {
+		note += " The project's brief, as the user wrote it:\n\n" + p.Brief
+	}
+	return note
 }

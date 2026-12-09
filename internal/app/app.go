@@ -33,6 +33,7 @@ import (
 	"talaria/internal/notify"
 	"talaria/internal/persona"
 	"talaria/internal/phone"
+	"talaria/internal/project"
 	"talaria/internal/provider"
 	"talaria/internal/skill"
 	"talaria/internal/subagent"
@@ -116,6 +117,8 @@ type Config struct {
 	Ideas *idea.Store
 	// Cards keeps the board of work lined up for the agent and the user. Nil turns the kanban tools off.
 	Cards *kanban.Store
+	// Projects keeps the user's projects, each a chat of its own with a board, folder and budget. Nil turns them off.
+	Projects *project.Store
 	// Files keeps uploads from the web app and PDFs the agent makes, served
 	// back as downloads. Nil turns the file tools off.
 	Files *files.Store
@@ -441,6 +444,9 @@ func (rt *Runtime) SetKanban(d *kanban.Dispatcher) { rt.kanban = d }
 
 // Cards is the board, nil when there is none.
 func (rt *Runtime) Cards() *kanban.Store { return rt.cfg.Cards }
+
+// Projects returns the project store, nil if projects are off.
+func (rt *Runtime) Projects() *project.Store { return rt.cfg.Projects }
 
 // SavedAgentNames are the names of the agents the person saved, as the main agent may hand work to.
 func (rt *Runtime) SavedAgentNames() []string {

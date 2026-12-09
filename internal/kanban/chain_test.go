@@ -250,3 +250,26 @@ func mustList(t *testing.T, s *Store) []Card {
 	}
 	return cards
 }
+
+func TestRoomHoldsAChatsCards(t *testing.T) {
+	r := newRig(t)
+	room := map[int64]int{1: 1}
+	r.d.Room = func(_ string, chat int64) (int, bool) { n, ok := room[chat]; return n, ok }
+	a := mustAdd(t, r.cards, Card{Title: "a", Agent: Main, Column: Ready})
+	b := mustAdd(t, r.cards, Card{Title: "b", Agent: Main, Column: Ready})
+	r.d.Sweep("web", r.ctl)
+	if r.column(t, a.ID).Column != Running || r.column(t, b.ID).Column != Ready {
+		t.Fatal("a chat with room for one started more, or none")
+	}
+	r.finish(t, a.ID, "ok", "done")
+	room[1] = 0 // paused, or past its budget
+	r.d.Sweep("web", r.ctl)
+	if r.column(t, b.ID).Column != Ready {
+		t.Fatal("a chat with no room started a card")
+	}
+	room[1] = 1
+	r.d.Sweep("web", r.ctl)
+	if r.column(t, b.ID).Column != Running {
+		t.Fatal("the card did not start once there was room")
+	}
+}

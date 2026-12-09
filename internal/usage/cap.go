@@ -35,6 +35,9 @@ type Cap struct {
 	Limits func() Limits
 	// Notify tells the owner something; nil only logs nothing.
 	Notify func(title, body string)
+	// Project finds a project's name and daily limit by ID, for work labelled with one. Nil, or false, is no project
+	// limit.
+	Project func(id string) (name string, perDay float64, ok bool)
 
 	mu   sync.Mutex
 	sent map[string]bool // "day:2026-11-25:80" and the like: each notice once a period
@@ -93,10 +96,43 @@ func (c *Cap) Paused() error {
 // Check is asked before each request to a model. It refuses background work while a limit is reached, and lets
 // everything else through.
 func (c *Cap) Check(ctx context.Context) error {
-	if c == nil || !provider.LabelOf(ctx).Background {
+	l := provider.LabelOf(ctx)
+	if c == nil || !l.Background {
 		return nil
 	}
-	return c.Paused()
+	if err := c.Paused(); err != nil {
+		return err
+	}
+	return c.ProjectPaused(l.Project)
+}
+
+// ProjectPaused returns an error wrapping ErrPaused when a project's work has reached its own daily limit, and nil
+// when it may go on (or id names no project with a limit). It sends the 80% and limit-reached notices for the project,
+// once each a day.
+func (c *Cap) ProjectPaused(id string) error {
+	if c == nil || c.Project == nil || c.Ledger == nil || id == "" {
+		return nil
+	}
+	name, limit, ok := c.Project(id)
+	if !ok || limit <= 0 {
+		return nil
+	}
+	spent := c.Ledger.ProjectCost(id, c.Prices)
+	now := c.Ledger.now().In(c.Ledger.zone)
+	key := "project:" + id + ":" + now.Format("2006-01-02")
+	until := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
+	switch {
+	case spent >= limit:
+		if c.Notify != nil && c.once(key+":100") {
+			c.Notify("A project reached its daily limit", fmt.Sprintf("Work on %q has cost %s today, its limit. It is paused until %s.", name, Money(spent), until.Format("Jan 2 15:04 MST")))
+		}
+		return fmt.Errorf("%w: project %q has used its daily limit of %s (%s today), so its work is paused until %s. Raise the limit in the project's settings", ErrPaused, name, Money(limit), Money(spent), until.Format("Jan 2 15:04 MST"))
+	case spent >= limit*warnShare:
+		if c.Notify != nil && c.once(key+":80") {
+			c.Notify("A project is close to its daily limit", fmt.Sprintf("Work on %q has cost %s of its %s today. It pauses at the limit.", name, Money(spent), Money(limit)))
+		}
+	}
+	return nil
 }
 
 // Observe is told after each answered request. It sends the 80% and the limit-reached notices, once each a period.

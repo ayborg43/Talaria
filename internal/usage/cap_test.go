@@ -103,3 +103,54 @@ func TestCapNoticesOnceEach(t *testing.T) {
 		t.Fatalf("next day: %q", *notes)
 	}
 }
+
+func TestProjectLimitPausesOnlyThatProject(t *testing.T) {
+	now := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	c, notes := capAt(t, now, Limits{})
+	c.Project = func(id string) (string, float64, bool) {
+		if id == "pa" {
+			return "Acme", 1, true
+		}
+		return "", 0, false
+	}
+	inA := provider.WithLabel(jobCtx, provider.Label{Project: "pa"})
+	inB := provider.WithLabel(jobCtx, provider.Label{Project: "pb"})
+	add := func(project string, tokens int) {
+		s := spent("paid", "task", "", "", tokens, 0)
+		s.Label.Project = project
+		c.Ledger.Add(s)
+	}
+	add("pa", 85_000) // $0.85: past 80%
+	if err := c.Check(inA); err != nil {
+		t.Fatalf("under the limit: %v", err)
+	}
+	if len(*notes) != 1 || !strings.Contains((*notes)[0], "close") {
+		t.Fatalf("notes = %q", *notes)
+	}
+	add("pa", 20_000)
+	err := c.Check(inA)
+	if !errors.Is(err, ErrPaused) || !strings.Contains(err.Error(), `"Acme"`) {
+		t.Fatalf("past the limit: %v", err)
+	}
+	c.Check(inA)
+	if len(*notes) != 2 {
+		t.Fatalf("the limit notice was not sent once: %q", *notes)
+	}
+	if err := c.Check(inB); err != nil {
+		t.Fatalf("another project was paused: %v", err)
+	}
+	if err := c.Check(jobCtx); err != nil {
+		t.Fatalf("work for no project was paused: %v", err)
+	}
+	if err := c.Check(provider.WithLabel(chatCtx, provider.Label{Project: "pa"})); err != nil {
+		t.Fatalf("a person's own chat was paused: %v", err)
+	}
+	// Tomorrow it starts again.
+	c.Ledger.now = func() time.Time { return now.Add(24 * time.Hour) }
+	if err := c.Check(inA); err != nil {
+		t.Fatalf("the next day: %v", err)
+	}
+	if r := c.Ledger.Report(2, c.Prices); len(r.ByProject) != 1 || r.ByProject[0].Name != "pa" {
+		t.Fatalf("by project = %+v", r.ByProject)
+	}
+}

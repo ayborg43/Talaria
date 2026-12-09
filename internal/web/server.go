@@ -33,6 +33,7 @@ import (
 	"talaria/internal/files"
 	"talaria/internal/kanban"
 	"talaria/internal/memory"
+	"talaria/internal/project"
 	"talaria/internal/vault"
 
 	"talaria/internal/docsearch"
@@ -162,6 +163,8 @@ type Server struct {
 	Runs *runlog.Log
 	// Cards is the board of work lined up for the agent, as the Tasks screen shows it. Nil leaves the board out.
 	Cards *kanban.Store
+	// Projects keeps the user's projects, each with its own board. Nil leaves projects out.
+	Projects *project.Store
 	// Rec and Routines record what the user does by hand in the agent's browser, and keep the routines made from it.
 	// Nil leaves routines out.
 	Rec      *routine.Recorder
@@ -342,6 +345,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/routines", s.authed(s.routinesPost))
 	mux.HandleFunc("GET /api/board", s.authed(s.boardGet))
 	mux.HandleFunc("POST /api/board", s.authed(s.boardPost))
+	mux.HandleFunc("GET /api/projects", s.authed(s.projectsGet))
+	mux.HandleFunc("GET /api/projects/{id}", s.authed(s.projectGet))
+	mux.HandleFunc("POST /api/projects", s.authed(s.projectsPost))
 	mux.HandleFunc("GET /api/runs", s.authed(s.runsGet))
 	mux.HandleFunc("GET /api/runs/{id}", s.authed(s.runGet))
 	mux.HandleFunc("POST /api/runs/{id}/steer", s.authed(s.runSteer))

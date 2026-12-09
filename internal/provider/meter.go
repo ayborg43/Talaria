@@ -15,6 +15,9 @@ type Label struct {
 	// Background is true for work nobody is waiting on: a scheduled job, a task, a goal's check-in, a watch. It sticks:
 	// a helper started from background work is background too. A spending limit pauses only this.
 	Background bool
+	// Project is the project (see package project) the work is for, by ID: what it costs counts against that
+	// project's own daily limit. It sticks, like Background.
+	Project string
 }
 
 type labelKey struct{}
@@ -33,6 +36,9 @@ func WithLabel(ctx context.Context, l Label) context.Context {
 			l.Kind = old.Kind
 		}
 		l.Background = l.Background || old.Background
+		if l.Project == "" {
+			l.Project = old.Project
+		}
 	}
 	return context.WithValue(ctx, labelKey{}, l)
 }

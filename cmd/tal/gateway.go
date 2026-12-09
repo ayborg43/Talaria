@@ -16,6 +16,7 @@ import (
 	"talaria/internal/kanban"
 	"talaria/internal/persona"
 	"talaria/internal/phone"
+	"talaria/internal/project"
 	"talaria/internal/routine"
 	"talaria/internal/routing"
 	"talaria/internal/runlog"
@@ -262,6 +263,17 @@ func runGateway(c *cli) error {
 					}
 				}
 				return false
+			},
+			// A project runs as many of its cards at once as it allows, and none while it is paused or past its budget.
+			Room: func(gw string, chatID int64) (int, bool) {
+				p, ok := c.rt.Projects().ByChat(gw, chatID)
+				if !ok {
+					return 0, false
+				}
+				if p.Status != project.Active || c.spend.ProjectPaused(p.ID) != nil {
+					return 0, true
+				}
+				return p.Running, true
 			}}
 		c.rt.SetKanban(board)
 	}
@@ -363,6 +375,10 @@ func runGateway(c *cli) error {
 			Deliver: func(ctx context.Context, chatID int64, text string) {
 				if s.allowed[chatID] {
 					s.send(ctx, chatID, text)
+				} else if p, ok := c.rt.Projects().ByChat(s.name, chatID); ok { // a project's work reports to its feed
+					if err := c.rt.Projects().Report(p.ID, text); err != nil {
+						logf("project %s: %v", p.ID, err)
+					}
 				}
 			},
 			Logf: logf,
@@ -655,6 +671,7 @@ func runGateway(c *cli) error {
 			AGUIKey:      webSet.AGUIKey,
 			Runs:         runs,
 			Cards:        c.rt.Cards(),
+			Projects:     c.rt.Projects(),
 			Usage:        c.ledger,
 			Spend:        c.spend,
 			Home:         c.home,
@@ -719,7 +736,7 @@ func runGateway(c *cli) error {
 		srv.Sources.Runs = webRunHooks(c.rt, runs, c.rt.Cron, func() *cron.Scheduler { return s.sched })
 		srv.Sources.Board = &web.BoardHooks{
 			Kick: func() { board.Sweep(s.name, s.sched) },
-			Stop: func(job string) bool { return s.sched != nil && s.sched.Cancel(s.name, web.ChatID, job) },
+			Stop: func(chatID int64, job string) bool { return s.sched != nil && s.sched.Cancel(s.name, chatID, job) },
 		}
 		srv.Sources.RetryTask = func(id string) error {
 			_, err := cron.RetryChatTask(c.rt.Cron, s.sched, s.name, web.ChatID, id)

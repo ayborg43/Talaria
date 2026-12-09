@@ -1209,7 +1209,7 @@ function renderWelcome() {
     h('div', { class: 'btn-row' },
       h('button', { class: 'btn primary', type: 'button', text: 'Introduce yourself', onclick: async () => { await markOnboarded(); sendText(ONBOARD_PROMPT); } }),
       h('button', { class: 'btn', type: 'button', text: 'Set things up', onclick: async () => { await markOnboarded(); location.hash = '#settings/setup'; } }),
-      h('button', { class: 'btn small', type: 'button', text: 'Not now', onclick: markOnboarded }))));
+      h('button', { class: 'linkbtn', type: 'button', text: 'Not now', onclick: markOnboarded }))));
 }
 
 // ---------- make: what it made ----------
@@ -1534,7 +1534,7 @@ function routinesCard() {
   const card = h('div', { class: 'card' }, h('h2', null, 'Routines', h('small', { text: ROUT.routines.length ? ROUT.routines.length + ' saved' : '' })));
   if (!ROUT.routines.length) {
     card.append(h('div', { class: 'field-note', text: 'Show it something once and it does it again. In the agent’s browser, press Record, do it by hand, and save it as a routine you can run or schedule.' }),
-      h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Open the browser to record', onclick: () => openComputer('browser') })));
+      h('div', { class: 'btn-row' }, h('button', { class: 'btn', type: 'button', text: 'Open the browser to record', onclick: () => openComputer('browser') })));
     return card;
   }
   const rows = h('div', { class: 'rows' });
@@ -2071,7 +2071,8 @@ function testQuestionsCard(s) {
     }
     fill(body, 
       r.cases.length ? list : h('div', { class: 'field-note', text: 'No questions yet.' }),
-      h('div', { class: 'field' }, q, exp, avoid, add),
+      h('div', { class: 'field' }, q, exp, avoid),
+      h('div', { class: 'btn-row' }, add),
       r.cases.length ? h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'How each model did' }), runs) : null,
       r.running ? h('div', { class: 'field-note', role: 'status', text: 'Testing ' + r.running + '… ' + r.done + ' of ' + r.total }) : null,
       r.failed ? h('div', { class: 'note', text: r.failed }) : null);
@@ -2177,7 +2178,7 @@ function usageCard() {
     const unpriced = (sp.unpriced || []).length
       ? h('div', { class: 'field-note', text: 'No price is set for ' + sp.unpriced.join(', ') + ', so it does not count toward the limit. Set one below.' })
       : null;
-    const save = h('button', { class: 'btn small', type: 'button', text: 'Save limits', onclick: async () => {
+    const save = h('button', { class: 'btn primary', type: 'button', text: 'Save limits', onclick: async () => {
       try { await api('/api/usage/limits', { method: 'POST', body: { day: num(day), month: num(month) } }); } catch (e) { failed(e); }
       load();
     } });
@@ -2187,7 +2188,7 @@ function usageCard() {
       h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'A month · this month ' + limitNote(sp.month, sp.month_limit) }), month),
       h('div', { class: 'field-note', text: 'In dollars, blank for none. Past a limit, scheduled jobs, tasks, goals and watches pause until the day or month ends; your own chats carry on. You get a notice at 80% and at the limit.' }),
       unpriced,
-      h('div', { class: 'field' }, save));
+      h('div', { class: 'btn-row' }, save));
   };
   load();
   return card;
@@ -2601,7 +2602,7 @@ function paneSpeak() {
 // to Ready starts it as a background task (when it has an agent); it sits in Running while the task works and lands in
 // Review with what the task reported. Nothing starts by itself: only you, or the agent with your OK, move a card to Ready.
 // draft is what is typed in the add box, kept across redraws: the screen refreshes itself while work is going on.
-const BOARD = { on: false, cards: [], agents: [], waits: {}, maxAfter: 5, columns: ['backlog', 'ready', 'running', 'review', 'done'], main: 'main', draft: { title: '', agent: '' } };
+const BOARD = { on: false, project: '', cards: [], agents: [], waits: {}, maxAfter: 5, columns: ['backlog', 'ready', 'running', 'review', 'done'], main: 'main', draft: { title: '', agent: '' } };
 const BOARD_NAMES = { backlog: 'Backlog', ready: 'Ready', running: 'Running', review: 'Review', done: 'Done' };
 const BOARD_NOTE = {
   backlog: 'Ideas and to-dos. Nothing here does anything yet.',
@@ -2616,13 +2617,25 @@ function boardTake(d) {
   if (d.columns) BOARD.columns = d.columns;
   if (d.main) BOARD.main = d.main;
 }
+// The board shown is the web conversation's own (project '') or a project's.
+function boardURL(project) { return '/api/board' + (project ? '?project=' + encodeURIComponent(project) : ''); }
+function useBoard(project) { if (BOARD.project !== project) { BOARD.project = project; BOARD.cards = []; BOARD.waits = {}; } }
+function boardShown() { return BOARD.project ? S.tab === 'projects' && S.sub === BOARD.project : S.tab === 'agents' && S.tasksView === 'board'; }
 async function loadBoard() {
-  try { boardTake(await api('/api/board')); } catch (e) { if (e instanceof AuthError) return; }
-  if (S.tab === 'agents' && S.tasksView === 'board') drawLanes();
+  const project = BOARD.project;
+  try { const d = await api(boardURL(project)); if (BOARD.project === project) boardTake(d); } catch (e) { if (e instanceof AuthError) return; }
+  if (boardShown()) drawLanes();
 }
 async function boardAct(body, done) {
-  try { const d = await api('/api/board', { method: 'POST', body }); boardTake(d); if (done) toast(done); if (S.tab === 'agents' && S.tasksView === 'board') drawLanes(); return d; }
-  catch (e) { failed(e); return null; }
+  const project = BOARD.project;
+  try {
+    const d = await api('/api/board', { method: 'POST', body: project ? { ...body, project } : body });
+    if (BOARD.project === project) boardTake(d);
+    if (done) toast(done);
+    if (boardShown()) drawLanes();
+    if (project && S.tab === 'projects') refreshProjectSummary();
+    return d;
+  } catch (e) { failed(e); return null; }
 }
 function boardAgentLabel(a) { return !a ? 'No agent yet' : a === BOARD.main ? 'Talaria' : a; }
 function boardAgentSelect(value) {
@@ -2678,7 +2691,8 @@ function drawLanes() {
   if (!box) return;
   const lanes = BOARD.columns.map((col) => {
     const cards = BOARD.cards.filter((c) => c.column === col);
-    const body = cards.length ? cards.map(boardCard) : [h('div', { class: 'kempty', text: BOARD_NOTE[col] || '' })];
+    const empty = BOARD.project && col === 'ready' ? 'Starts as a background task when it has an agent and the project has room.' : BOARD_NOTE[col] || '';
+    const body = cards.length ? cards.map(boardCard) : [h('div', { class: 'kempty', text: empty })];
     return h('section', { class: 'lane ' + col, 'aria-label': BOARD_NAMES[col] || col }, h('h3', null, BOARD_NAMES[col] || col, h('small', { text: cards.length ? String(cards.length) : '' })), body);
   });
   keepScroll(box, () => box.replaceChildren(...lanes));
@@ -2767,5 +2781,144 @@ function openCardForm(c, hint) {
 }
 // A light refresh while a card is working or waiting for room, so it moves across the board by itself.
 setInterval(() => {
-  if (S.tab === 'agents' && S.tasksView === 'board' && !document.hidden && BOARD.cards.some((c) => c.column === 'running' || c.column === 'ready')) loadBoard();
+  if (boardShown() && !document.hidden && BOARD.cards.some((c) => c.column === 'running' || c.column === 'ready')) loadBoard();
 }, 4000);
+
+// ---------- projects ----------
+// A project is work kept apart (one startup, say): its own brief, board, folder and daily budget. The list is
+// #projects; one project is #projects/<id>, with its board drawn by the board code above.
+const PROJ = { on: false, list: [], max: 10, maxRunning: 3, maxBrief: 4000, maxSpend: 1000, page: null, draft: { name: '', brief: '', spend: '' } };
+const PROJ_STATUS = { active: 'Active', paused: 'Paused', archived: 'Archived' };
+function projTake(d) {
+  PROJ.on = !!d.available; PROJ.list = d.projects || [];
+  if (d.max_projects) PROJ.max = d.max_projects;
+  if (d.max_running) PROJ.maxRunning = d.max_running;
+  if (d.max_brief) PROJ.maxBrief = d.max_brief;
+  if (d.max_spend_per_day) PROJ.maxSpend = d.max_spend_per_day;
+}
+function money(n) { return '$' + (Number(n) || 0).toFixed(2); }
+async function loadProjects() {
+  const body = $('#projects-body');
+  if (!body.children.length) body.replaceChildren(h('div', { class: 'skeleton' }));
+  try { projTake(await api('/api/projects')); } catch (e) { if (e instanceof AuthError) return; failed(e); }
+  if (S.sub) {
+    const id = S.sub;
+    useBoard(id);
+    try {
+      const [page] = await Promise.all([api('/api/projects/' + encodeURIComponent(id)), loadBoard()]);
+      if (S.sub === id) PROJ.page = page;
+    } catch (e) { if (e instanceof AuthError) return; PROJ.page = null; toast(e.message); }
+  }
+  renderProjects();
+}
+async function refreshProjectSummary() {
+  if (!S.sub) return;
+  const id = S.sub;
+  try {
+    const [list, page] = await Promise.all([api('/api/projects'), api('/api/projects/' + encodeURIComponent(id))]);
+    projTake(list); if (S.sub === id) { PROJ.page = page; renderProjects(); }
+  } catch (e) { if (e instanceof AuthError) return; }
+}
+async function projectAct(body, done) {
+  try { const d = await api('/api/projects', { method: 'POST', body }); projTake(d); if (done) toast(done); return d; }
+  catch (e) { failed(e); return null; }
+}
+function renderProjects() {
+  if (S.tab !== 'projects') return;
+  const body = $('#projects-body');
+  const out = S.sub ? projectPage() : projectsList();
+  keepScroll(body, () => body.replaceChildren(...out));
+  if (S.sub && PROJ.page) drawLanes();
+}
+function projectsList() {
+  if (!PROJ.on) return [h('div', { class: 'card' }, h('h2', null, 'Projects'), h('div', { class: 'empty', text: 'Projects are not set up on this server.' }))];
+  const open = PROJ.list.filter((p) => p.status !== 'archived'), shelved = PROJ.list.filter((p) => p.status === 'archived');
+  const out = [];
+  const rows = (list) => h('div', { class: 'rows' }, list.map((p) => h('a', { class: 'row proj-row', href: '#projects/' + encodeURIComponent(p.id) },
+    h('span', { class: 'grow' }, h('span', { class: 't', text: p.name }),
+      h('span', { class: 's', text: money(p.spent_today) + ' of ' + money(p.spend_per_day) + ' today · ' + p.cards + (p.cards === 1 ? ' card' : ' cards') + (p.running_now ? ' · ' + p.running_now + ' running' : '') + (p.waiting ? ' · ' + p.waiting + ' to review' : '') })),
+    h('span', { class: 'pill ' + (p.status === 'active' ? 'ok' : 'quiet'), text: PROJ_STATUS[p.status] || p.status }))));
+  out.push(h('div', { class: 'card' }, h('h2', null, 'Your projects', h('small', { text: open.length + ' of ' + PROJ.max })),
+    open.length ? rows(open) : h('div', { class: 'empty', text: 'No projects yet. Make one here, or ask in the chat: “make a project for my shoe shop, $5 a day”.' })));
+  if (open.length) out.push(newProjectCard(open.length)); else out.unshift(newProjectCard(open.length));
+  if (shelved.length) out.push(h('div', { class: 'card' }, h('h2', null, 'Archived'), rows(shelved)));
+  return out;
+}
+function newProjectCard(open) {
+  const name = h('input', { type: 'text', maxlength: '60', placeholder: 'Name, e.g. Acme Shoes', autocomplete: 'off', 'aria-label': 'Project name' });
+  const spend = h('input', { type: 'number', min: '0.01', step: '0.01', max: String(PROJ.maxSpend), placeholder: 'e.g. 5', 'aria-label': 'Daily limit in dollars' });
+  const brief = h('textarea', { rows: '4', maxlength: String(PROJ.maxBrief), placeholder: 'What it is, its goals, and what is off-limits. Every task on the project is given this.' });
+  name.value = PROJ.draft.name; brief.value = PROJ.draft.brief; spend.value = PROJ.draft.spend;
+  name.addEventListener('input', () => { PROJ.draft.name = name.value; });
+  brief.addEventListener('input', () => { PROJ.draft.brief = brief.value; });
+  spend.addEventListener('input', () => { PROJ.draft.spend = spend.value; });
+  const make = async () => {
+    if (!name.value.trim()) { toast('Give the project a name.'); name.focus(); return; }
+    const limit = parseFloat(spend.value);
+    if (!(limit > 0)) { toast('Set a daily limit: its work runs while nobody watches.'); spend.focus(); return; }
+    const d = await projectAct({ action: 'add', name: name.value, brief: brief.value, spend_per_day: limit }, 'Project made.');
+    if (d) { PROJ.draft = { name: '', brief: '', spend: '' }; location.hash = '#projects/' + encodeURIComponent(d.project); }
+  };
+  const full = open >= PROJ.max;
+  if (full) for (const el of [name, spend, brief]) el.disabled = true;
+  return h('div', { class: 'card' }, h('h2', null, 'New project'),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Name' }), name),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Daily spending limit ($)' }), spend),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Brief' }), brief),
+    full ? h('div', { class: 'field-note', text: 'You have ' + PROJ.max + ' open projects, the most there can be. Archive one to make another.' }) : null,
+    h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Make project', disabled: full, onclick: make })));
+}
+function projectPage() {
+  const back = h('a', { class: 'btn small', href: '#projects', text: '‹ All projects' });
+  const pg = PROJ.page;
+  if (!pg || !pg.project) return [h('div', { class: 'btn-row' }, back), h('div', { class: 'card empty', text: 'That project was not found.' })];
+  const p = pg.project;
+  const act = (body, done) => projectAct({ id: p.id, ...body }, done).then((d) => { if (d) refreshProjectSummary(); return d; });
+  const acts = [];
+  if (p.status === 'active') acts.push(h('button', { class: 'btn', type: 'button', text: 'Pause', onclick: () => act({ action: 'update', status: 'paused' }, 'Paused: nothing new starts; what is running finishes.') }));
+  if (p.status === 'paused') acts.push(h('button', { class: 'btn primary', type: 'button', text: 'Resume', onclick: () => act({ action: 'update', status: 'active' }, 'Resumed.') }));
+  if (p.status !== 'archived') acts.push(h('button', { class: 'btn', type: 'button', text: 'Archive', onclick: () => act({ action: 'update', status: 'archived' }, 'Archived.') }));
+  else {
+    acts.push(h('button', { class: 'btn primary', type: 'button', text: 'Restore', onclick: () => act({ action: 'update', status: 'paused' }, 'Restored, paused. Resume it when you are ready.') }));
+    const rm = h('button', { class: 'btn', type: 'button', text: 'Delete' });
+    let armed = false;
+    rm.addEventListener('click', async () => {
+      if (!armed) { armed = true; rm.textContent = 'Tap again: its board goes too'; setTimeout(() => { armed = false; rm.textContent = 'Delete'; }, 4000); return; }
+      if (await projectAct({ action: 'delete', id: p.id }, 'Deleted. Its folder is left on disk.')) location.hash = '#projects';
+    });
+    acts.push(rm);
+  }
+  const over = p.spent_today >= p.spend_per_day;
+  const head = h('div', { class: 'card proj-head' },
+    h('h2', null, p.name, h('small', { text: PROJ_STATUS[p.status] || p.status })),
+    h('div', { class: 'proj-stats' },
+      h('div', null, h('b', { text: money(p.spent_today) }), h('span', { text: 'of ' + money(p.spend_per_day) + ' today' })),
+      h('div', null, h('b', { text: String(p.running_now) }), h('span', { text: 'running of ' + p.running + ' at once' })),
+      h('div', null, h('b', { text: String(p.waiting) }), h('span', { text: 'to review' }))),
+    over ? h('div', { class: 'note', text: 'It has used today’s limit, so its cards wait until tomorrow (or until you raise the limit).' }) : null,
+    p.status === 'paused' ? h('div', { class: 'note', text: 'Paused: its cards stay where they are until you resume it.' }) : null,
+    h('div', { class: 'field-note', text: 'Its files are kept in the folder ' + pg.folder + ' of wherever its tasks run.' }),
+    h('div', { class: 'btn-row' }, acts));
+  // The brief and the settings.
+  const brief = h('textarea', { rows: '6', maxlength: String(PROJ.maxBrief) });
+  brief.value = p.brief || '';
+  const name = h('input', { type: 'text', maxlength: '60', autocomplete: 'off' }); name.value = p.name;
+  const spend = h('input', { type: 'number', min: '0.01', step: '0.01', max: String(PROJ.maxSpend) }); spend.value = String(p.spend_per_day);
+  const running = h('select', { class: 'rule-select' }, Array.from({ length: PROJ.maxRunning }, (_, i) => h('option', { value: String(i + 1), text: String(i + 1) })));
+  running.value = String(p.running);
+  const save = () => act({ action: 'update', name: name.value, brief: brief.value, spend_per_day: parseFloat(spend.value), running: parseInt(running.value, 10) }, 'Saved.');
+  const about = h('div', { class: 'card' }, h('h2', null, 'Brief and settings'),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Name' }), name),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Brief' }), h('div', { class: 'field-note', text: 'Every task on this project is given it, so say what it is, its goals and what is off-limits.' }), brief),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Daily spending limit ($)' }), spend),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Tasks at once' }), running),
+    h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: save })));
+  const feed = h('div', { class: 'card' }, h('h2', null, 'What its work reported'));
+  if (!(pg.feed || []).length) feed.append(h('div', { class: 'empty', text: 'Nothing yet. When a card’s task finishes, what it reported shows here and on the card.' }));
+  else feed.append(h('div', { class: 'rows' }, pg.feed.map((e) => h('div', { class: 'feed-row' }, h('span', { class: 'when', text: fmtWhen(new Date(e.at)) }), h('div', { class: 'run-result' }, markdown(boardLine(e.text, 600)))))));
+  return [h('div', { class: 'btn-row' }, back), head, ...boardPage(), feed, about];
+}
+// Keep an open project's figures fresh while its cards work.
+setInterval(() => {
+  if (S.tab === 'projects' && S.sub && !document.hidden && BOARD.project === S.sub && BOARD.cards.some((c) => c.column === 'running' || c.column === 'ready')) refreshProjectSummary();
+}, 8000);

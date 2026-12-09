@@ -57,11 +57,12 @@ type row struct {
 	Source  string `json:"s,omitempty"`
 	Agent   string `json:"a,omitempty"`
 	Kind    string `json:"k,omitempty"`
+	Project string `json:"j,omitempty"`
 	Totals
 }
 
 func (r row) key() string {
-	return strings.Join([]string{r.Profile, r.Model, r.Source, r.Agent, r.Kind}, "\x1f")
+	return strings.Join([]string{r.Profile, r.Model, r.Source, r.Agent, r.Kind, r.Project}, "\x1f")
 }
 
 // Ledger is the table.
@@ -103,7 +104,7 @@ func (l *Ledger) Add(s provider.Spent) {
 	if l == nil {
 		return
 	}
-	r := row{Profile: s.Profile, Model: s.Model, Source: orDefault(s.Label.Source, "chat"), Agent: s.Label.Agent, Kind: s.Label.Kind}
+	r := row{Profile: s.Profile, Model: s.Model, Source: orDefault(s.Label.Source, "chat"), Agent: s.Label.Agent, Kind: s.Label.Kind, Project: s.Label.Project}
 	r.Calls, r.In, r.Out = 1, int64(s.Usage.In), int64(s.Usage.Out)
 	if s.Usage.Estimated {
 		r.Estimated = 1
@@ -191,15 +192,17 @@ type Day struct {
 
 // Report is the ledger over a stretch of time.
 type Report struct {
-	Since    string   `json:"since"`
-	Days     int      `json:"days"`
-	Total    Line     `json:"total"`
-	ByModel  []Line   `json:"by_model"`
-	ByAgent  []Line   `json:"by_agent"`
-	BySource []Line   `json:"by_source"`
-	ByKind   []Line   `json:"by_kind"`
-	PerDay   []Day    `json:"per_day"`
-	Unpriced []string `json:"unpriced,omitempty"` // profiles that were used but have no price, so their cost is not in the total
+	Since    string `json:"since"`
+	Days     int    `json:"days"`
+	Total    Line   `json:"total"`
+	ByModel  []Line `json:"by_model"`
+	ByAgent  []Line `json:"by_agent"`
+	BySource []Line `json:"by_source"`
+	ByKind   []Line `json:"by_kind"`
+	// ByProject is the work done for projects, by project ID; work for no project is left out.
+	ByProject []Line   `json:"by_project,omitempty"`
+	PerDay    []Day    `json:"per_day"`
+	Unpriced  []string `json:"unpriced,omitempty"` // profiles that were used but have no price, so their cost is not in the total
 }
 
 // Prices says what a profile's model costs; ok is false when the person has not said.
@@ -257,7 +260,7 @@ func (l *Ledger) Report(days int, prices Prices) Report {
 	now := l.now().In(l.zone)
 	from := now.AddDate(0, 0, -(days - 1)).Format("2006-01-02")
 	rep := Report{Since: from, Days: days, PerDay: []Day{}}
-	byModel, byAgent, bySource, byKind := map[string]*acc{}, map[string]*acc{}, map[string]*acc{}, map[string]*acc{}
+	byModel, byAgent, bySource, byKind, byProject := map[string]*acc{}, map[string]*acc{}, map[string]*acc{}, map[string]*acc{}, map[string]*acc{}
 	var total acc
 	perDay := map[string]*acc{}
 	unpriced := map[string]bool{}
@@ -297,6 +300,9 @@ func (l *Ledger) Report(days int, prices Prices) Report {
 			get(byAgent, agent).add(r.Totals, p, ok)
 			get(bySource, r.Source).add(r.Totals, p, ok)
 			get(byKind, kind).add(r.Totals, p, ok)
+			if r.Project != "" {
+				get(byProject, r.Project).add(r.Totals, p, ok)
+			}
 			get(perDay, d).add(r.Totals, p, ok)
 			total.add(r.Totals, p, ok)
 		}
@@ -304,6 +310,9 @@ func (l *Ledger) Report(days int, prices Prices) Report {
 	l.mu.Unlock()
 	rep.Total = Line{Name: "total", Totals: total.t, Cost: round(total.cost), Priced: total.priced || !total.any}
 	rep.ByModel, rep.ByAgent, rep.BySource, rep.ByKind = lines(byModel), lines(byAgent), lines(bySource), lines(byKind)
+	if len(byProject) > 0 {
+		rep.ByProject = lines(byProject)
+	}
 	for d := now.AddDate(0, 0, -(days - 1)); !d.After(now); d = d.AddDate(0, 0, 1) {
 		k := d.Format("2006-01-02")
 		day := Day{Date: k}
@@ -403,4 +412,27 @@ func requests(n int64) string {
 		return "1 request"
 	}
 	return fmt.Sprintf("%d requests", n)
+}
+
+// ProjectCost is what work for one project has cost today, in dollars, at the given prices.
+func (l *Ledger) ProjectCost(project string, prices Prices) float64 {
+	if l == nil || project == "" {
+		return 0
+	}
+	day := l.now().In(l.zone).Format("2006-01-02")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var a acc
+	for _, r := range l.days[day] {
+		if r.Project != project {
+			continue
+		}
+		var p Price
+		ok := false
+		if prices != nil {
+			p, ok = prices(r.Profile)
+		}
+		a.add(r.Totals, p, ok)
+	}
+	return round(a.cost)
 }
