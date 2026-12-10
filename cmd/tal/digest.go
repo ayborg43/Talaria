@@ -35,6 +35,8 @@ type digestSources struct {
 	prices  usage.Prices
 	// waiting says how many questions wait for an answer, and how many finished tasks have not been looked at.
 	waiting func() (approvals, toReview int)
+	// projects is a line per project for the window.
+	projects func(since, until time.Time) []string
 }
 
 // build writes the digest for the window.
@@ -109,6 +111,9 @@ func (d digestSources) build(since, until time.Time) digest.Digest {
 	}
 	if d.waiting != nil {
 		in.Approvals, in.ToReview = d.waiting()
+	}
+	if d.projects != nil {
+		in.Projects = d.projects(since, until)
 	}
 	return digest.Build(in)
 }

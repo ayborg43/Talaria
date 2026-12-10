@@ -364,7 +364,8 @@ func runGateway(c *cli) error {
 	// What the digest is written from; the web service adds what is waiting for the person once it exists.
 	digestZone, _ := calendarZone(c.cfg, c.getenv)
 	digestSrc := &digestSources{home: c.home, zone: digestZone, runs: runs, watches: c.rt.Watches(), goals: c.rt.Goals(), cards: c.rt.Cards(),
-		ledger: func() *usage.Ledger { return c.ledger }, prices: usagePrices(c.cfg)}
+		ledger: func() *usage.Ledger { return c.ledger }, prices: usagePrices(c.cfg),
+		projects: projectLines(c.rt.Projects(), agents, c.rt.Cards(), func(id string) float64 { return c.ledger.ProjectCost(id, usagePrices(c.cfg)) })}
 	c.rt.SetDigest(func(span time.Duration) string {
 		now := time.Now()
 		return digestSrc.build(now.Add(-span), now).Text
@@ -372,6 +373,7 @@ func runGateway(c *cli) error {
 	routines := &routine.Store{Path: filepath.Join(c.home, "routines.json")}
 	days := &workday{projects: c.rt.Projects(), agents: agents, jobs: c.rt.Cron, logf: func(f string, a ...any) { c.log.Warn(fmt.Sprintf(f, a...)) },
 		open: func(p project.Project) bool { return c.spend.ProjectPaused(p.ID) == nil }}
+	var projectNotice func(title, body, path string) // set once the web app's notices exist
 	attach := func(s *service, logf func(string, ...any)) (map[string]chat.Command, func(int64), func(int64) int) {
 		note := cronNote
 		taskText := taskNote
@@ -381,6 +383,11 @@ func runGateway(c *cli) error {
 		runner := &jobRunner{rt: c.rt, backends: backends, envs: s.envs, allowed: s.allowed, note: note, taskNote: taskText, goals: c.rt.Goals(), yolo: c.yolo, sink: s.sink, runs: runs, routines: routines,
 			routine: c.cfg.RoutineProfileName, agents: agents, digest: digestSrc, spend: c.spend}
 		runner.kick = func() { board.Sweep(s.name, s.sched) }
+		runner.notify = func(title, body, path string) {
+			if projectNotice != nil {
+				projectNotice(title, body, path)
+			}
+		}
 		s.sched = &cron.Scheduler{
 			Store:    c.rt.Cron,
 			Gateway:  s.name,
@@ -659,6 +666,7 @@ func runGateway(c *cli) error {
 		qzone, _ := calendarZone(c.cfg, c.getenv)
 		notices := &web.Notices{Path: filepath.Join(c.home, "web_notices.json"), Next: push, Zone: qzone}
 		webHub.Notifier = notices
+		projectNotice = func(title, body, path string) { notices.Notify(title, body, "plan", path) }
 		if c.spend != nil {
 			c.spend.Notify = func(title, body string) { notices.Notify(title, body, "spending", "/#settings/models") }
 		}
@@ -696,6 +704,7 @@ func runGateway(c *cli) error {
 			Cards:        c.rt.Cards(),
 			Projects:     c.rt.Projects(),
 			Staffing:     c.rt.Staffing(),
+			ProjectsKick: func() { go days.poke() },
 			Usage:        c.ledger,
 			Spend:        c.spend,
 			Home:         c.home,

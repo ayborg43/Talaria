@@ -159,6 +159,8 @@ data class CardDto(
     val agent: String = "", val allow_risky: Boolean = false, val job: String = "", val status: String = "", val result: String = "",
     /** The cards this one runs after: it waits for them and its task is handed what they reported. */
     val after: List<String> = emptyList(),
+    /** The staff member who gave it to the one doing it (a lead's plan, or a handoff). */
+    val by: String = "", val from: String = "",
 )
 
 @Serializable
@@ -175,7 +177,14 @@ data class ProjectDto(
     val id: String = "", val name: String = "", val brief: String = "", val status: String = "active",
     val spend_per_day: Double = 0.0, val running: Int = 2, val spent_today: Double = 0.0,
     val cards: Int = 0, val running_now: Int = 0, val waiting: Int = 0,
-    val hours: HoursDto = HoursDto(), val auto_plan: Boolean = false,
+    val hours: HoursDto = HoursDto(), val auto_plan: Boolean = false, val spent_month: Double = 0.0, val lead: String = "",
+)
+
+/** Something a project's staff wanted to do that needs your OK, kept exactly as asked. */
+@Serializable
+data class ActionDto(
+    val id: Long = 0, val agent: String = "", val who: String = "", val tool: String = "", val shown: String = "", val why: String = "",
+    val flagged: Boolean = false, val at: String = "", val status: String = "", val result: String = "", val settled: String = "",
 )
 
 /** Working hours: when a project's staff plan, work their cards and report. */
@@ -189,7 +198,15 @@ data class ProjectDto(
 data class TodayDto(
     val agent: String = "", val name: String = "", val role: String = "", val hours: String = "", val working: Boolean = false,
     val plan: PlanDto? = null, val proposed: List<CardDto> = emptyList(),
+    /** working, waiting (its plan waits for you), paused, off (outside its hours) or idle. */
+    val status: String = "", val running: CardDto? = null,
+    /** What its last report said it wants to do next, and what you asked it to put in its next plan. */
+    val next: List<String> = emptyList(), val wishes: List<WishDto> = emptyList(),
 )
+
+@Serializable data class WishDto(val id: Long = 0, val at: String = "", val text: String = "")
+/** An instruction you sent, and whether its staff member has read it. */
+@Serializable data class MessageDto(val id: Long = 0, val agent: String = "", val at: String = "", val text: String = "", val team: Boolean = false, val read: Boolean = false)
 
 /** A line of a project's journal: a plan, an approval, what a card came to, a report, an instruction, a question or an answer. */
 @Serializable data class JournalDto(val id: Long = 0, val agent: String = "", val who: String = "", val day: String = "", val at: String = "", val kind: String = "", val text: String = "", val done: Boolean = false)
@@ -225,6 +242,8 @@ data class ProjectPageDto(
     val team: List<StaffDto> = emptyList(), val models: List<StaffModelDto> = emptyList(), val max_team: Int = 8,
     val can_propose: Boolean = false, val team_cost: Double = 0.0, val team_cost_known: Boolean = true, val sessions_per_day: Int = 3,
     val day: String = "", val today: List<TodayDto> = emptyList(), val questions: List<JournalDto> = emptyList(), val journal: List<JournalDto> = emptyList(),
+    val notes: String = "", val own_notes: String = "", val told: List<MessageDto> = emptyList(), val max_notes: Int = 16384, val max_own_notes: Int = 4096,
+    val actions: List<ActionDto> = emptyList(),
 )
 
 @Serializable data class ProposalDto(val proposal: List<HireDto> = emptyList())

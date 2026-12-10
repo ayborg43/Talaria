@@ -34,6 +34,43 @@ type Workday struct {
 	Agent   persona.Agent
 	Day     string
 	Kick    func() // starts what can start now on the board; nil leaves it to the next look
+	// Notify tells the person something waits for them (a plan to approve); nil tells no one.
+	Notify func(title, body, path string)
+	// Team is the project's staff, for handing work on and for a lead's suggestions.
+	Team []persona.Agent
+	// Card is the card this session works on, if it is a card's session.
+	Card string
+}
+
+// MaxHandoffs is how many follow-up cards one card may hand on, and MaxHandoffDepth how long a run of handed-on cards
+// may grow.
+const (
+	MaxHandoffs     = 3
+	MaxHandoffDepth = 5
+)
+
+// Lead says whether this staff member leads the project.
+func (w Workday) Lead() bool { return w.Project.Lead != "" && w.Project.Lead == w.Agent.ID }
+
+// member finds a staff member by name.
+func (w Workday) member(name string) (persona.Agent, bool) {
+	name = strings.TrimSpace(name)
+	for _, a := range w.Team {
+		if strings.EqualFold(a.Name, name) {
+			return a, true
+		}
+	}
+	return persona.Agent{}, false
+}
+
+func (w Workday) names(but string) []string {
+	var out []string
+	for _, a := range w.Team {
+		if !strings.EqualFold(a.Name, but) && !a.Paused {
+			out = append(out, a.Name+" ("+a.Role+")")
+		}
+	}
+	return out
 }
 
 func (w Workday) kick() {
@@ -109,6 +146,9 @@ func line(c kanban.Card) string {
 	if c.Proposed {
 		state = "proposed, not approved"
 	}
+	if c.By != "" {
+		state += ", given you by " + c.By
+	}
 	if c.Status != "" {
 		state += ", " + c.Status
 	}
@@ -142,6 +182,20 @@ func (w Workday) PlanPrompt() (prompt, written string) {
 		b.WriteString("What your teammates have in hand:\n" + strings.Join(others, "\n") + "\n\n")
 	}
 	written = strings.TrimSpace(b.String())
+	asked := ""
+	if ws, _ := w.Store.Wishes(w.Project.ID, w.Agent.ID); len(ws) > 0 {
+		var l []string
+		for _, x := range ws {
+			l = append(l, "- "+x.Text)
+		}
+		asked = "\n\nThe person asked you to put these in this plan (each as a card, or in why say why not):\n" + strings.Join(l, "\n")
+	}
+	if w.Lead() {
+		if others := w.names(w.Agent.Name); len(others) > 0 {
+			asked += "\n\nYou lead this project's staff, and plan before them. A card can be for one of them instead of you: give its name in for. " +
+				"They see it in their own plan, waiting for approval like yours. Your staff: " + strings.Join(others, ", ") + "."
+		}
+	}
 	auto := "The person who runs the project approves your plan before any of it starts."
 	if w.Project.AutoPlan {
 		auto = "This project starts plans by itself: your cards start as soon as you set them."
@@ -150,8 +204,8 @@ func (w Workday) PlanPrompt() (prompt, written string) {
 		"Call plan_set once, with at most %d cards for today and why, in one short paragraph. Each card is done by a fresh session of you that remembers nothing else, "+
 		"so its detail must say everything needed; a card can run after earlier cards in the same plan and is then handed what they reported. "+
 		"Prefer finishing work you already have over starting new work, and leave out anything that would need sending, posting, buying or deleting. "+
-		"If there is nothing worth doing today, call plan_set with no cards and say why. %s Then reply with one line saying what you plan.",
-		w.Day, h, MaxPlanCards, auto)
+		"If there is nothing worth doing today, call plan_set with no cards and say why. %s Then reply with one line saying what you plan.%s",
+		w.Day, h, MaxPlanCards, auto, asked)
 	return prompt, written
 }
 
@@ -179,7 +233,7 @@ func (w Workday) ReportPrompt() (prompt, written string) {
 	return prompt, written
 }
 
-// Approve starts a staff member's plan for a day: its proposed cards go to Ready.
+// Approve starts a staff member's plan for a day: its proposed cards (any still waiting from an earlier day too) go to Ready.
 func Approve(st *Store, cards *kanban.Store, p Project, a persona.Agent, day string) (int, error) {
 	list, err := cards.List(Gateway, p.ChatID)
 	if err != nil {
@@ -187,17 +241,22 @@ func Approve(st *Store, cards *kanban.Store, p Project, a persona.Agent, day str
 	}
 	n := 0
 	for _, c := range list { // in board order, so a card goes after the ones it runs after
-		if c.Proposed && c.Planned == day && strings.EqualFold(c.Agent, a.Name) {
+		if c.Proposed && strings.EqualFold(c.Agent, a.Name) {
 			if _, err := cards.Move(Gateway, p.ChatID, c.ID, kanban.Ready); err != nil {
 				return n, err
 			}
 			n++
 		}
 	}
-	if err := st.SetPlan(p.ID, a.ID, day, PlanApproved, ""); err != nil {
-		return n, err
+	// Its plan is approved if it was waiting; cards moved to it from someone else's plan just start.
+	if plan, ok, _ := st.PlanOf(p.ID, a.ID, day); ok && (plan.Status == PlanWaiting || plan.Status == PlanDrafting) {
+		if err := st.SetPlan(p.ID, a.ID, day, PlanApproved, ""); err != nil {
+			return n, err
+		}
+		st.Log(p.ID, a.ID, a.Name, EntryApproved, fmt.Sprintf("Plan approved: %d card(s) went to Ready.", n))
+	} else if n > 0 {
+		st.Log(p.ID, a.ID, a.Name, EntryApproved, fmt.Sprintf("Approved: %d card(s) went to Ready.", n))
 	}
-	st.Log(p.ID, a.ID, a.Name, EntryApproved, fmt.Sprintf("Plan approved: %d card(s) went to Ready.", n))
 	return n, nil
 }
 
@@ -208,7 +267,7 @@ func Decline(st *Store, cards *kanban.Store, p Project, a persona.Agent, day, wh
 		return err
 	}
 	for _, c := range list {
-		if c.Proposed && c.Planned == day && strings.EqualFold(c.Agent, a.Name) {
+		if c.Proposed && strings.EqualFold(c.Agent, a.Name) {
 			if err := cards.Delete(Gateway, p.ChatID, c.ID); err != nil {
 				return err
 			}
@@ -226,10 +285,12 @@ func Decline(st *Store, cards *kanban.Store, p Project, a persona.Agent, day, wh
 	return nil
 }
 
+// planCard is one card of a plan, as plan_set is given it.
 type planCard struct {
 	Title  string `json:"title"`
 	Detail string `json:"detail"`
 	After  []int  `json:"after"`
+	For    string `json:"for"` // a lead's card for one of its staff
 }
 
 // RegisterWorkday gives a staff member's session its notes tools, and plan_set or report_write in its plan or report
@@ -261,6 +322,24 @@ func RegisterWorkday(r *tool.Registry, w Workday, session string) {
 		Run:         noteRun(""),
 	})
 
+	if session == "" && w.Card != "" && len(w.Team) > 0 {
+		r.Register(tool.Tool{
+			Name: "card_handoff",
+			Description: fmt.Sprintf("Hand a follow-up piece of work to one of the project's staff (or yourself) as a new card. It runs after the card you are on "+
+				"finishes and is given what you report; it waits for the person's approval first unless the project starts plans by itself. At most %d per card. "+
+				"Its detail must say everything the session doing it needs.", MaxHandoffs),
+			Schema: json.RawMessage(`{"type":"object","properties":{"to":{"type":"string","description":"the staff member's name"},"title":{"type":"string"},` +
+				`"detail":{"type":"string","description":"everything the session doing it needs to know"}},"required":["to","title","detail"]}`),
+			Run: func(_ context.Context, raw json.RawMessage) (string, error) {
+				var a struct{ To, Title, Detail string }
+				if err := json.Unmarshal(raw, &a); err != nil {
+					return "", err
+				}
+				return w.handOff(a.To, a.Title, a.Detail)
+			},
+		})
+	}
+
 	switch session {
 	case SessionPlan:
 		used := false
@@ -272,9 +351,9 @@ func RegisterWorkday(r *tool.Registry, w Workday, session string) {
 				"cards":{"type":"array","maxItems":%d,"items":{"type":"object","properties":{
 					"title":{"type":"string"},
 					"detail":{"type":"string","description":"everything the session doing it needs to know"},
-					"after":{"type":"array","items":{"type":"integer"},"description":"numbers (from 1) of earlier cards in this plan that must finish first"}},
+					"after":{"type":"array","items":{"type":"integer"},"description":"numbers (from 1) of earlier cards in this plan that must finish first"}%s},
 					"required":["title","detail"]}}},
-				"required":["why","cards"]}`, MaxPlanCards)),
+				"required":["why","cards"]}`, MaxPlanCards, leadField(w))),
 			Run: func(_ context.Context, raw json.RawMessage) (string, error) {
 				if used {
 					return "", errors.New("your plan for today is already set")
@@ -344,26 +423,46 @@ func (w Workday) setPlan(why string, cards []planCard) (string, error) {
 		}
 		slices.Sort(after)
 		after = slices.Compact(after)
-		c, err := w.Cards.Add(Gateway, w.Project.ChatID, kanban.Card{Title: pc.Title, Body: pc.Detail, Column: col, Agent: w.Agent.Name,
-			After: after, Planned: w.Day, Proposed: !auto})
-		if err != nil {
-			for _, id := range ids { // a plan is set whole or not at all
-				w.Cards.Delete(Gateway, w.Project.ChatID, id)
+		who, by := w.Agent.Name, ""
+		if f := strings.TrimSpace(pc.For); f != "" && !strings.EqualFold(f, w.Agent.Name) {
+			m, ok := w.member(f)
+			switch {
+			case !w.Lead():
+				err := fmt.Errorf("card %d: only the project's lead can plan cards for others", i+1)
+				w.undo(ids)
+				return "", err
+			case !ok:
+				w.undo(ids)
+				return "", fmt.Errorf("card %d: %q is not on this project's staff", i+1, f)
 			}
+			who, by = m.Name, w.Agent.Name
+		}
+		c, err := w.Cards.Add(Gateway, w.Project.ChatID, kanban.Card{Title: pc.Title, Body: pc.Detail, Column: col, Agent: who,
+			After: after, Planned: w.Day, Proposed: !auto, By: by})
+		if err != nil {
+			w.undo(ids) // a plan is set whole or not at all
 			return "", fmt.Errorf("card %d: %w", i+1, err)
 		}
-		ids, titles = append(ids, c.ID), append(titles, fmt.Sprintf("%d. %s", i+1, c.Title))
+		t := fmt.Sprintf("%d. %s", i+1, c.Title)
+		if by != "" {
+			t += " (for " + who + ")"
+		}
+		ids, titles = append(ids, c.ID), append(titles, t)
 	}
 	status := PlanWaiting
 	if auto {
 		status = PlanApproved
 	}
 	w.Store.SetPlan(w.Project.ID, w.Agent.ID, w.Day, status, why)
+	w.Store.DropWish(w.Project.ID, w.Agent.ID, 0) // what was asked for this plan has been given to it
 	w.Store.Log(w.Project.ID, w.Agent.ID, w.Agent.Name, EntryPlan, why+"\n"+strings.Join(titles, "\n"))
 	if auto {
 		w.Store.Log(w.Project.ID, w.Agent.ID, w.Agent.Name, EntryApproved, "Started by itself: the project plans by itself.")
 		w.kick()
 		return fmt.Sprintf("your plan is set and its %d card(s) are in Ready", len(ids)), nil
+	}
+	if w.Notify != nil && len(ids) > 0 {
+		w.Notify(w.Project.Name+": "+w.Agent.Name+"’s plan waits for you", fmt.Sprintf("%d card(s): %s", len(ids), why), "/#projects/"+w.Project.ID)
 	}
 	return fmt.Sprintf("your plan is set: its %d card(s) wait for approval", len(ids)), nil
 }
@@ -412,4 +511,75 @@ func (w Workday) report(done, blocked, next, questions []string) (string, error)
 		w.Store.Log(w.Project.ID, w.Agent.ID, w.Agent.Name, EntryQuestion, q)
 	}
 	return "your report is written", nil
+}
+
+func (w Workday) undo(ids []string) {
+	for _, id := range ids {
+		w.Cards.Delete(Gateway, w.Project.ChatID, id)
+	}
+}
+
+// leadField is plan_set's for field, offered only to a project's lead.
+func leadField(w Workday) string {
+	if !w.Lead() {
+		return ""
+	}
+	return `,"for":{"type":"string","description":"the name of one of your staff to do this card instead of you"}`
+}
+
+// handOff gives a follow-up card to a staff member: it runs after the card this session works on, and is handed what
+// that card reports. It waits for approval like a plan, unless the project starts plans by itself, and never may use
+// tools that normally ask first.
+func (w Workday) handOff(to, title, detail string) (string, error) {
+	m, ok := w.member(to)
+	if !ok {
+		return "", fmt.Errorf("%q is not on this project's staff: hand it to one of %s", to, strings.Join(w.names(""), ", "))
+	}
+	cards, err := w.Cards.Board(Gateway, w.Project.ChatID)
+	if err != nil {
+		return "", err
+	}
+	here, ok := cards[w.Card]
+	if !ok {
+		return "", errors.New("the card you work on is no longer on the board")
+	}
+	n := 0
+	for _, c := range cards {
+		if c.From == here.ID {
+			n++
+		}
+	}
+	if n >= MaxHandoffs {
+		return "", fmt.Errorf("this card has handed on %d already, the most", MaxHandoffs)
+	}
+	depth := 1
+	for c := here; c.From != "" && depth <= MaxHandoffDepth; depth++ {
+		next, ok := cards[c.From]
+		if !ok {
+			break
+		}
+		c = next
+	}
+	if depth >= MaxHandoffDepth {
+		return "", fmt.Errorf("this card is already %d handoffs down a line of work: leave the rest for a plan", depth-1)
+	}
+	auto := w.Project.AutoPlan
+	col := kanban.Backlog
+	if auto {
+		col = kanban.Ready
+	}
+	c, err := w.Cards.Add(Gateway, w.Project.ChatID, kanban.Card{Title: title, Body: detail, Column: col, Agent: m.Name, After: []string{here.ID},
+		Planned: DayOf(w.Store.now()), Proposed: !auto, By: w.Agent.Name, From: here.ID})
+	if err != nil {
+		return "", err
+	}
+	text := fmt.Sprintf("Handed to %s: %s", m.Name, c.Title)
+	w.Store.Log(w.Project.ID, w.Agent.ID, w.Agent.Name, EntryHandoff, text)
+	if auto {
+		return fmt.Sprintf("handed to %s: it starts after this card finishes, and is given what you report", m.Name), nil
+	}
+	if w.Notify != nil {
+		w.Notify(w.Project.Name+": "+w.Agent.Name+" handed work to "+m.Name, c.Title, "/#projects/"+w.Project.ID)
+	}
+	return fmt.Sprintf("handed to %s: it waits for the person's approval, then starts after this card finishes and is given what you report", m.Name), nil
 }

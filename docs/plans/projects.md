@@ -186,6 +186,16 @@ Everything you asked to see and edit, in one place.
 
 **Tests:** web API tests per action, a browser check on desktop and phone width, the Android emulator.
 
+**Built (2026-12-10):** as above, except the board widget opens the board rather than the project. Today shows each
+staff member's state (working on a card, with Watch; plan waiting; idle; off; paused). A plan's cards can be moved up or
+down, changed, given to someone else (with a word to them) or taken out before approval; approving takes any of that
+person's waiting cards, an earlier day's too. Each staff member has a page (`#projects/<id>/<staff>`): its day, what
+its last report wants to do next with "add to next plan", what waits for its next plan (given to its next plan session
+and cleared once that plan is set), its working notes and the project notes (both editable), what you told it and
+whether it has read it, and 14 days of its journal. The project head shows this month's spending. A plan that waits
+sends a notification; the "while you were away" digest has a line per busy project. Android has the same, and a
+project's Brief tab can put it on the board widget.
+
 ## Phase 5: Teamwork and "Needs you"
 
 Agents work together, and outward actions wait for you instead of failing.
@@ -204,6 +214,19 @@ Agents work together, and outward actions wait for you instead of failing.
 
 **Tests:** handoff limits and project boundary; a pending action is recorded rather than run, runs only on approval,
 runs exactly as recorded, expires.
+
+**Built (2026-12-10):** as above, with these choices.
+- `card_handoff` is offered in a staff member's card sessions. It may hand to anyone on the staff, itself included.
+- The lead is chosen on the Team card. The others wait for the lead's plan for half an hour at most. Approving the
+  lead's plan starts only the lead's own cards; the cards it planned for others wait in their own plans.
+- Needs you uses the agent's existing `Defer` hook: a project task (unless it was given leave to act freely) keeps a
+  call that needs approval in `project_actions` (at most 20 waiting, the same call kept once) and carries on. What
+  needs approval follows the permission setting: with "ask only before deleting or posting", writing a file in the
+  project's folder runs without asking. Allowed calls are run by the workday clock as soon as the project has room, in
+  a background task that asks no model and runs the call exactly as kept, once; the staff member is told the outcome
+  at its next session. Refused ones are told with your reason. The page shows what the call does, never its raw
+  arguments, and warns when it was asked after reading outside content. Requests wait a week; settled ones are kept a
+  month.
 
 ## Phase 6 (later): Many startups
 

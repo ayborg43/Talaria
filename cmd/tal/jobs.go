@@ -73,6 +73,8 @@ type jobRunner struct {
 	spend *usage.Cap
 	// kick starts what can start on the board now; nil leaves it to the scheduler's next look.
 	kick func()
+	// notify tells the person a project's plan waits for them; nil tells no one.
+	notify func(title, body, path string)
 }
 
 func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
@@ -157,10 +159,13 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 	// wrote down), its notes tools, and, in a plan or report session, the prompt written now from the board as it is.
 	var work *project.Workday
 	if inProject && named != nil && named.Project == proj.ID && r.rt.Cards() != nil {
-		work = &project.Workday{Store: r.rt.Projects(), Cards: r.rt.Cards(), Project: proj, Agent: *named, Day: project.DayOf(time.Now()), Kick: r.kick}
+		work = &project.Workday{Store: r.rt.Projects(), Cards: r.rt.Cards(), Project: proj, Agent: *named, Day: project.DayOf(time.Now()), Kick: r.kick, Notify: r.notify, Card: j.Card}
+		if r.agents != nil {
+			work.Team = r.agents.Team(proj.ID)
+		}
 	}
 	if j.Session != "" && work == nil {
-		return "", cron.Final(errors.New("a plan or report session is only for a project's staff"))
+		return "", cron.Final(errors.New("a plan, report or action session is only for a project's staff"))
 	}
 	var prompt, note, final, written string
 	var err error
@@ -169,6 +174,7 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 		prompt, written = work.PlanPrompt()
 	case project.SessionReport:
 		prompt, written = work.ReportPrompt()
+	case project.SessionAction: // no model is asked: the allowed call is run as it was kept
 	default:
 		prompt, note, final, err = r.prepare(j)
 		if err != nil {
@@ -178,7 +184,7 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 	if final != "" { // there is nothing to run: this is the whole result
 		return final, nil
 	}
-	if work != nil {
+	if work != nil && j.Session != project.SessionAction {
 		orders, earlier, err := work.Briefing()
 		if err != nil {
 			return "", err
@@ -267,6 +273,27 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 	if j.Routine != "" && r.routines != nil {
 		routine.RegisterTools(a.Tools, r.routines, j.Routine) // it may suggest a fix to a step; the owner decides
 		pending = r.routines.Pending(j.Routine)
+	}
+	if j.Session == project.SessionAction {
+		return r.carryOut(ctx, a, work, j)
+	}
+	// A project's staff cannot ask anyone while they work: a call that needs the person's approval is kept on the
+	// project's Needs you list, exactly as asked, and the task goes on without it.
+	if work != nil && !(r.yolo || j.AllowRisky) {
+		a.Defer = func(_ context.Context, req agent.Request) (string, bool) {
+			kept, dup, err := r.rt.Projects().Ask(project.Action{Project: proj.ID, Agent: named.ID, Who: named.Name, Card: j.Card,
+				Tool: req.Tool, Args: req.Args, Shown: req.Shown, Why: req.Why, Flagged: req.Flagged})
+			if err != nil {
+				return "error: not done, and it could not be kept for approval: " + err.Error(), true
+			}
+			if !dup {
+				r.rt.Projects().Log(proj.ID, named.ID, named.Name, project.EntryAction, "Asks your approval: "+kept.Describe())
+				if r.notify != nil {
+					r.notify(proj.Name+": "+named.Name+" needs your OK", kept.Describe(), "/#projects/"+proj.ID)
+				}
+			}
+			return project.WaitingNote(dup), true
+		}
 	}
 	reply, err := r.runRecorded(ctx, a, j, prompt)
 	if work != nil && j.Card != "" { // the journal keeps what each card came to, day by day
@@ -500,4 +527,42 @@ func projectNote(p project.Project) string {
 		note += " The project's brief, as the user wrote it:\n\n" + p.Brief
 	}
 	return note
+}
+
+// carryOut runs one call the person allowed from a project's Needs you list, exactly as it was kept, and tells the
+// staff member who asked how it went (at the start of its next session).
+func (r *jobRunner) carryOut(ctx context.Context, a *agent.Agent, work *project.Workday, j cron.Job) (string, error) {
+	st := work.Store
+	act, err := st.ActionOf(work.Project.ID, j.Action)
+	if err != nil {
+		return "", cron.Final(err)
+	}
+	if act.Agent != work.Agent.ID {
+		return "", cron.Final(errors.New("that request was not asked for by this staff member"))
+	}
+	if act.Status != project.ActionRunning {
+		return "", cron.Final(errors.New("that request is not waiting to run (it may have run already)"))
+	}
+	out, cerr := a.CallApproved(ctx, act.Tool, json.RawMessage(act.Args))
+	status, text := project.ActionDone, out
+	if cerr != nil {
+		status, text = project.ActionFailed, cerr.Error()
+	}
+	st.Settle(act.Project, act.ID, project.ActionRunning, status, text)
+	short := text
+	if rs := []rune(short); len(rs) > 600 {
+		short = string(rs[:599]) + "…"
+	}
+	if status == project.ActionDone {
+		st.Log(act.Project, act.Agent, act.Who, project.EntryAction, "Done with your approval: "+act.Describe()+"\n"+short)
+		st.Instruct(act.Project, []string{act.Agent}, false, "Your request was allowed and has been carried out, exactly as you asked: "+act.Describe()+"\nResult: "+short)
+		return "Carried out with approval: " + act.Describe() + "\n\n" + text, nil
+	}
+	st.Log(act.Project, act.Agent, act.Who, project.EntryAction, "Allowed, but it failed: "+act.Describe()+"\n"+short)
+	st.Instruct(act.Project, []string{act.Agent}, false, "Your request was allowed, but carrying it out failed: "+act.Describe()+"\nError: "+short)
+	err = errors.New(text)
+	if a.Acted() {
+		return "", cron.Acted(cron.Final(err)) // it may have happened: it is not run again
+	}
+	return "", cron.Final(err)
 }

@@ -167,6 +167,8 @@ type Server struct {
 	Projects *project.Store
 	// Staffing proposes and hires projects' staff; nil leaves projects without staff.
 	Staffing *project.Staffing
+	// ProjectsKick looks at once for allowed requests to carry out; nil leaves them to the next minute's look.
+	ProjectsKick func()
 	// Rec and Routines record what the user does by hand in the agent's browser, and keep the routines made from it.
 	// Nil leaves routines out.
 	Rec      *routine.Recorder

@@ -150,6 +150,13 @@ class SessionStore(context: Context) : Credentials {
     var widgetBoard: String
         get() = prefs.getString("w_board", "") ?: ""
         set(v) { prefs.edit().putString("w_board", v).apply() }
+    /** The project whose board the board widget shows ("" for the main board), and its name. */
+    var widgetProject: String
+        get() = prefs.getString("w_project", "") ?: ""
+        set(v) { prefs.edit().putString("w_project", v).apply() }
+    var widgetProjectName: String
+        get() = prefs.getString("w_project_name", "") ?: ""
+        set(v) { prefs.edit().putString("w_project_name", v).apply() }
     var lastServers: String
         get() = prefs.getString("last", "") ?: ""
         set(v) { prefs.edit().putString("last", v).apply() }

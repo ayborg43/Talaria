@@ -437,6 +437,34 @@ func (l *Ledger) ProjectCost(project string, prices Prices) float64 {
 	return round(a.cost)
 }
 
+// ProjectMonthCost is what one project's labelled calls cost this calendar month, in dollars.
+func (l *Ledger) ProjectMonthCost(project string, prices Prices) float64 {
+	if l == nil || project == "" {
+		return 0
+	}
+	month := l.now().In(l.zone).Format("2006-01")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var a acc
+	for day, rs := range l.days {
+		if !strings.HasPrefix(day, month) {
+			continue
+		}
+		for _, r := range rs {
+			if r.Project != project {
+				continue
+			}
+			var p Price
+			ok := false
+			if prices != nil {
+				p, ok = prices(r.Profile)
+			}
+			a.add(r.Totals, p, ok)
+		}
+	}
+	return round(a.cost)
+}
+
 // CallsPerSession is how many model calls a work session is taken to make, for estimates.
 const CallsPerSession = 12
 

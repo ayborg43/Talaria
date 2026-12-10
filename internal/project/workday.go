@@ -33,6 +33,8 @@ const (
 	EntryInstruction = "instruction"
 	EntryQuestion    = "question"
 	EntryReply       = "reply"
+	EntryHandoff     = "handoff" // a staff member handed a follow-up card to another
+	EntryAction      = "action"  // something that needed the person's approval: asked for, allowed, refused or done"
 )
 
 // Limits.
@@ -419,11 +421,116 @@ func (s *Store) AddNote(project, agent, text string) error {
 func (s *Store) ForgetStaff(project, agent string) error {
 	return s.with(func(db *sql.DB) error {
 		for _, q := range []string{`DELETE FROM project_plans WHERE project = ? AND agent = ?`, `DELETE FROM project_messages WHERE project = ? AND agent = ?`,
-			`DELETE FROM project_notes WHERE project = ? AND agent = ?`} {
+			`DELETE FROM project_notes WHERE project = ? AND agent = ?`, `DELETE FROM project_wishes WHERE project = ? AND agent = ?`,
+			`UPDATE project_actions SET status = 'expired', settled = 1 WHERE project = ? AND agent = ? AND status IN ('pending', 'allowed')`} {
 			if _, err := db.Exec(q, project, agent); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// SetNotes replaces the project's notes (agent "") or a staff member's own with what the person wrote. They keep
+// their size limit.
+func (s *Store) SetNotes(project, agent, text string) error {
+	text = strings.TrimSpace(clean(text))
+	limit := MaxOwnNotes
+	if agent == "" {
+		limit = MaxProjectNotes
+	}
+	if len(text) > limit {
+		return fmt.Errorf("notes are at most %d KB", limit/1024)
+	}
+	return s.with(func(db *sql.DB) error {
+		if text == "" {
+			_, err := db.Exec(`DELETE FROM project_notes WHERE project = ? AND agent = ?`, project, agent)
+			return err
+		}
+		_, err := db.Exec(`INSERT OR REPLACE INTO project_notes(project, agent, text) VALUES(?, ?, ?)`, project, agent, text)
+		return err
+	})
+}
+
+// MaxWishes is how many things can wait for a staff member's next plan.
+const MaxWishes = 10
+
+// Wish is something the person asked a staff member to put in its next plan.
+type Wish struct {
+	ID   int64     `json:"id"`
+	At   time.Time `json:"at"`
+	Text string    `json:"text"`
+}
+
+// Wish asks a staff member to put something in its next plan. Its next plan session is given it, and it is cleared
+// once that plan is set.
+func (s *Store) Wish(project, agent, text string) error {
+	text = strings.Join(strings.Fields(clean(text)), " ")
+	switch {
+	case text == "":
+		return errors.New("say what to add")
+	case len([]rune(text)) > MaxNoteRunes:
+		return fmt.Errorf("at most %d characters", MaxNoteRunes)
+	}
+	return s.with(func(db *sql.DB) error {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM project_wishes WHERE project = ? AND agent = ?`, project, agent).Scan(&n); err != nil {
+			return err
+		}
+		if n >= MaxWishes {
+			return fmt.Errorf("%d things already wait for its next plan", MaxWishes)
+		}
+		_, err := db.Exec(`INSERT INTO project_wishes(project, agent, at, text) VALUES(?, ?, ?, ?)`, project, agent, s.now().UnixNano(), text)
+		return err
+	})
+}
+
+// Wishes are what waits for a staff member's next plan, oldest first.
+func (s *Store) Wishes(project, agent string) ([]Wish, error) {
+	var out []Wish
+	err := s.with(func(db *sql.DB) error {
+		rows, err := db.Query(`SELECT id, at, text FROM project_wishes WHERE project = ? AND agent = ? ORDER BY id`, project, agent)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var w Wish
+			var at int64
+			if err := rows.Scan(&w.ID, &at, &w.Text); err != nil {
+				return err
+			}
+			w.At = time.Unix(0, at)
+			out = append(out, w)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// DropWish removes one thing from a staff member's next plan; id 0 removes them all.
+func (s *Store) DropWish(project, agent string, id int64) error {
+	return s.with(func(db *sql.DB) error {
+		if id == 0 {
+			_, err := db.Exec(`DELETE FROM project_wishes WHERE project = ? AND agent = ?`, project, agent)
+			return err
+		}
+		_, err := db.Exec(`DELETE FROM project_wishes WHERE project = ? AND agent = ? AND id = ?`, project, agent, id)
+		return err
+	})
+}
+
+// WantsNext is the "Next" list of a report written by report_write.
+func WantsNext(report string) []string {
+	var out []string
+	in := false
+	for _, l := range strings.Split(report, "\n") {
+		switch {
+		case strings.HasSuffix(l, ":") && !strings.HasPrefix(l, "- "):
+			in = l == "Next:"
+		case in && strings.HasPrefix(l, "- "):
+			out = append(out, strings.TrimPrefix(l, "- "))
+		}
+	}
+	return out
 }

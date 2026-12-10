@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"talaria/internal/memory"
 	"talaria/internal/persona"
 	"talaria/internal/project"
+	"talaria/internal/provider"
 )
 
 type ctlStub struct{ runs []cron.RunInfo }
@@ -152,5 +155,109 @@ func TestAPlanSessionWorksFromTheProjectAlone(t *testing.T) {
 	}
 	if !strings.Contains(model.system[len(model.system)-1], "PERSONAL SECRET NOTE") {
 		t.Fatal("the person's own task lost its notes")
+	}
+}
+
+func TestTheDigestHasALinePerBusyProject(t *testing.T) {
+	r := newDayRig(t)
+	cards := &kanban.Store{Path: r.w.projects.Path}
+	now := time.Now()
+	c, _ := cards.Add(project.Gateway, r.p.ChatID, kanban.Card{Title: "x", Agent: "Mia"})
+	cards.Move(project.Gateway, r.p.ChatID, c.ID, kanban.Ready)
+	cards.Claim(c.ID)
+	cards.Finish(c.ID, "", "", "done")
+	mia, _ := r.agents.Member(r.p.ID, "Mia")
+	r.w.projects.SetPlan(r.p.ID, mia.ID, project.DayOf(now), project.PlanWaiting, "")
+	r.w.projects.Log(r.p.ID, mia.ID, "Mia", project.EntryQuestion, "May I?")
+	quiet, _ := r.w.projects.Add(project.Project{Name: "Quiet", SpendPerDay: 1})
+	_ = quiet
+	lines := projectLines(r.w.projects, r.agents, cards, func(string) float64 { return 1.2 })(now.Add(-time.Hour), now.Add(time.Minute))
+	if len(lines) != 1 || lines[0] != "Acme: 1 card finished, Mia’s plan waits for you, 1 question for you, $1.20 spent today" {
+		t.Fatalf("%q", lines)
+	}
+}
+
+// writer asks once to write a file, then reports.
+type writer struct {
+	path  string
+	calls int
+}
+
+func (w *writer) Chat(_ context.Context, req provider.Request) (provider.Message, error) {
+	w.calls++
+	for _, m := range req.Messages {
+		if m.Role == provider.RoleTool {
+			return provider.Message{Role: provider.RoleAssistant, Content: "Wrote what I could; the file waits for approval."}, nil
+		}
+	}
+	args, _ := json.Marshal(map[string]string{"path": w.path, "content": "hello"})
+	return provider.Message{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{ID: "c1", Name: "write_file", Arguments: string(args)}}}, nil
+}
+
+func TestAStaffTaskKeepsWhatNeedsApprovalThenItRunsExactly(t *testing.T) {
+	home := t.TempDir()
+	t.Chdir(home) // the project's folder is under where its work runs
+	model := &writer{path: "post.txt"}
+	db := filepath.Join(home, "sessions.db")
+	projects := &project.Store{Path: db}
+	cards := &kanban.Store{Path: db}
+	rt := app.Open(app.Config{Home: home, Provider: model, Model: "m", Env: execenv.Local{}, Projects: projects, Cards: cards})
+	t.Cleanup(rt.Close)
+	p, _ := projects.Add(project.Project{Name: "Acme", SpendPerDay: 2})
+	agents := &persona.Store{Path: filepath.Join(home, "agents.json")}
+	mia, _ := agents.Save(persona.Agent{Project: p.ID, Role: "Writer", Name: "Mia", Instructions: "You write."})
+	target := filepath.Join(home, p.Folder(), "post.txt")
+	var told []string
+	r := &jobRunner{rt: rt, allowed: map[int64]bool{1: true}, agents: agents, notify: func(title, _, _ string) { told = append(told, title) }}
+	if _, err := r.run(context.Background(), cron.Job{ID: "j1", Kind: cron.KindTask, Prompt: "Write the post.", Gateway: "web", ChatID: p.ChatID, Agent: "Mia"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(target); err == nil {
+		t.Fatal("it was written without approval")
+	}
+	acts, _ := projects.Actions(p.ID)
+	if len(acts) != 1 || acts[0].Tool != "write_file" || acts[0].Status != project.ActionPending || acts[0].Who != "Mia" {
+		t.Fatalf("%+v", acts)
+	}
+	if len(told) != 1 || !strings.Contains(told[0], "Mia needs your OK") {
+		t.Fatalf("%v", told)
+	}
+	// Allowed: the call runs as kept, without a model.
+	projects.Settle(p.ID, acts[0].ID, project.ActionPending, project.ActionRunning, "")
+	before := model.calls
+	if _, err := r.run(context.Background(), cron.Job{ID: "j2", Kind: cron.KindTask, Prompt: "x", Gateway: "web", ChatID: p.ChatID, Agent: "Mia", Session: project.SessionAction, Action: acts[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "hello" {
+		t.Fatalf("%q %v", b, err)
+	}
+	if model.calls != before {
+		t.Fatal("a model was asked to carry out an approved request")
+	}
+	if a, _ := projects.ActionOf(p.ID, acts[0].ID); a.Status != project.ActionDone {
+		t.Fatalf("%+v", a)
+	}
+	if m, _ := projects.TakeUnread(p.ID, mia.ID); len(m) != 1 || !strings.Contains(m[0].Text, "carried out") {
+		t.Fatalf("%+v", m)
+	}
+	// It runs once.
+	if _, err := r.run(context.Background(), cron.Job{ID: "j3", Kind: cron.KindTask, Prompt: "x", Gateway: "web", ChatID: p.ChatID, Agent: "Mia", Session: project.SessionAction, Action: acts[0].ID}); err == nil {
+		t.Fatal("an approved request ran twice")
+	}
+}
+
+func TestALeadPlansFirst(t *testing.T) {
+	r := newDayRig(t)
+	ola, _ := r.agents.Member(r.p.ID, "Ola")
+	r.w.projects.Update(r.p.ID, func(p *project.Project) { p.Lead = ola.ID })
+	if got := r.at(9, 0); !slices.Equal(got, []string{"Ola:plan"}) {
+		t.Fatalf("the lead did not plan first: %v", got)
+	}
+	if got := r.at(9, 10); len(got) != 1 {
+		t.Fatalf("the others planned before the lead's plan was set: %v", got)
+	}
+	r.w.projects.SetPlan(r.p.ID, ola.ID, "2026-12-14", project.PlanWaiting, "")
+	if got := r.at(9, 11); !slices.Equal(got, []string{"Ola:plan", "Mia:plan"}) {
+		t.Fatalf("%v", got)
 	}
 }

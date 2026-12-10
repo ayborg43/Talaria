@@ -107,7 +107,7 @@ internal fun BoardTab(repo: Repo, onWatch: (String) -> Unit, onOpenCard: (CardDt
     val b = board.value
     // The board widget on the home screen shows the same counts: hand it these instead of making it ask again.
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    androidx.compose.runtime.LaunchedEffect(b) { if (b != null && project.isEmpty()) app.talaria.widget.BoardWidget.pushBoard(ctx, b) }
+    androidx.compose.runtime.LaunchedEffect(b) { if (b != null && project == repo.store.widgetProject) app.talaria.widget.BoardWidget.pushBoard(ctx, b) }
     PullToRefreshBox(refreshing, onRefresh = { scope.launch { refreshing = true; board.refresh(); kotlinx.coroutines.delay(500); refreshing = false } }, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             item {

@@ -2662,6 +2662,7 @@ function boardLine(text, n) { const s = String(text || '').replace(/\s+/g, ' ').
 function boardCard(c) {
   const chips = [h('span', { class: 'kchip' + (c.agent ? '' : ' quiet'), text: boardAgentLabel(c.agent) })];
   if (c.proposed) chips.push(h('span', { class: 'kchip warn', title: 'Part of a plan waiting for your approval: approve it on the project’s Today, or Start it', text: 'proposed' }));
+  if (c.by) chips.push(h('span', { class: 'kchip quiet', title: c.from ? 'Handed on by ' + c.by + ' from another card' : 'Planned for them by ' + c.by + ', the lead', text: 'from ' + c.by }));
   if (c.allow_risky) chips.push(h('span', { class: 'kchip warn', title: 'Its task may use tools that normally ask you first', text: 'may act freely' }));
   if (c.status) chips.push(h('span', { class: 'kchip ' + (c.status === 'failed' || c.status === 'blocked' ? 'bad' : 'quiet'), text: { failed: 'failed', cancelled: 'stopped', lost: 'lost', blocked: 'blocked' }[c.status] || c.status }));
   const before = boardBefore(c);
@@ -2798,26 +2799,30 @@ function projTake(d) {
   if (d.max_spend_per_day) PROJ.maxSpend = d.max_spend_per_day;
 }
 function money(n) { return '$' + (Number(n) || 0).toFixed(2); }
+// #projects/<project> is a project's page, #projects/<project>/<staff id> one staff member's.
+function projId() { return (S.sub || '').split('/')[0]; }
+function staffId() { return (S.sub || '').split('/')[1] || ''; }
+function projPath() { const a = staffId(); return '/api/projects/' + encodeURIComponent(projId()) + (a ? '?days=14&agent=' + encodeURIComponent(a) : ''); }
 async function loadProjects() {
   const body = $('#projects-body');
   if (!body.children.length) body.replaceChildren(h('div', { class: 'skeleton' }));
   try { projTake(await api('/api/projects')); } catch (e) { if (e instanceof AuthError) return; failed(e); }
   if (S.sub) {
-    const id = S.sub;
-    useBoard(id);
+    const sub = S.sub;
+    useBoard(projId());
     try {
-      const [page] = await Promise.all([api('/api/projects/' + encodeURIComponent(id)), loadBoard()]);
-      if (S.sub === id) PROJ.page = page;
+      const [page] = await Promise.all([api(projPath()), loadBoard()]);
+      if (S.sub === sub) PROJ.page = page;
     } catch (e) { if (e instanceof AuthError) return; PROJ.page = null; toast(e.message); }
   }
   renderProjects();
 }
 async function refreshProjectSummary() {
   if (!S.sub) return;
-  const id = S.sub;
+  const sub = S.sub;
   try {
-    const [list, page] = await Promise.all([api('/api/projects'), api('/api/projects/' + encodeURIComponent(id))]);
-    projTake(list); if (S.sub === id) { PROJ.page = page; renderProjects(); }
+    const [list, page] = await Promise.all([api('/api/projects'), api(projPath())]);
+    projTake(list); if (S.sub === sub) { PROJ.page = page; renderProjects(); }
   } catch (e) { if (e instanceof AuthError) return; }
 }
 async function projectAct(body, done) {
@@ -2827,9 +2832,9 @@ async function projectAct(body, done) {
 function renderProjects() {
   if (S.tab !== 'projects') return;
   const body = $('#projects-body');
-  const out = S.sub ? projectPage() : projectsList();
+  const out = !S.sub ? projectsList() : staffId() ? staffPage() : projectPage();
   keepScroll(body, () => body.replaceChildren(...out));
-  if (S.sub && PROJ.page) drawLanes();
+  if (S.sub && !staffId() && PROJ.page) drawLanes();
 }
 function projectsList() {
   if (!PROJ.on) return [h('div', { class: 'card' }, h('h2', null, 'Projects'), h('div', { class: 'empty', text: 'Projects are not set up on this server.' }))];
@@ -2893,7 +2898,7 @@ function projectPage() {
   const head = h('div', { class: 'card proj-head' },
     h('h2', null, p.name, h('small', { text: PROJ_STATUS[p.status] || p.status })),
     h('div', { class: 'proj-stats' },
-      h('div', null, h('b', { text: money(p.spent_today) }), h('span', { text: 'of ' + money(p.spend_per_day) + ' today' })),
+      h('div', null, h('b', { text: money(p.spent_today) }), h('span', { text: 'of ' + money(p.spend_per_day) + ' today · ' + money(p.spent_month) + ' this month' })),
       h('div', null, h('b', { text: String(p.running_now) }), h('span', { text: 'running of ' + p.running + ' at once' })),
       h('div', null, h('b', { text: String(p.waiting) }), h('span', { text: 'to review' }))),
     over ? h('div', { class: 'note', text: 'It has used today’s limit, so its cards wait until tomorrow (or until you raise the limit).' }) : null,
@@ -2928,11 +2933,14 @@ function projectPage() {
   const feed = h('div', { class: 'card' }, h('h2', null, 'What its work reported'));
   if (!(pg.feed || []).length) feed.append(h('div', { class: 'empty', text: 'Nothing yet. When a card’s task finishes, what it reported shows here and on the card.' }));
   else feed.append(h('div', { class: 'rows' }, pg.feed.map((e) => h('div', { class: 'feed-row' }, h('span', { class: 'when', text: fmtWhen(new Date(e.at)) }), h('div', { class: 'run-result' }, markdown(boardLine(e.text, 600)))))));
-  return [h('div', { class: 'btn-row' }, back), head, ...todayCards(pg), teamCard(pg), ...(PROJ.proposal && PROJ.proposal.project === p.id ? [proposalCard(pg)] : []), ...boardPage(), journalCard(pg), feed, about];
+  return [h('div', { class: 'btn-row' }, back), head, ...needsYouCards(pg), ...todayCards(pg), teamCard(pg), ...(PROJ.proposal && PROJ.proposal.project === p.id ? [proposalCard(pg)] : []), ...boardPage(), notesCard(pg, '', pg.notes, pg.max_notes, 'Project notes', 'What the whole team is given at the start of every session. They add to it with note_project; you can change it.'), journalCard(pg), feed, about];
 }
 // Keep an open project's figures fresh while its cards work.
 setInterval(() => {
-  if (S.tab === 'projects' && S.sub && !document.hidden && BOARD.project === S.sub && BOARD.cards.some((c) => c.column === 'running' || c.column === 'ready')) refreshProjectSummary();
+  if (S.tab !== 'projects' || !S.sub || document.hidden) return;
+  const busy = BOARD.project === projId() && BOARD.cards.some((c) => c.column === 'running' || c.column === 'ready');
+  const planning = PROJ.page && (PROJ.page.today || []).some((t) => t.status === 'working' || (t.plan && t.plan.status === 'drafting'));
+  if (busy || planning) refreshProjectSummary();
 }, 8000);
 
 // ---------- a project's staff ----------
@@ -2955,10 +2963,11 @@ async function teamAct(body, done) {
   try {
     const d = await api('/api/projects', { method: 'POST', body: { id, ...body } });
     if (PROJ.page && PROJ.page.project.id === id) Object.assign(PROJ.page, { team: d.team, models: d.models, team_cost: d.team_cost, team_cost_known: d.team_cost_known, project: d.project || PROJ.page.project,
-      today: d.today, questions: d.questions, journal: d.journal, messages: d.messages, day: d.day });
+      today: d.today, questions: d.questions, journal: d.journal, messages: d.messages, day: d.day, actions: d.actions, notes: d.notes });
     if (done) toast(done);
     renderProjects();
-    loadBoard().then(() => renderProjects()); // the board's list of who can do a card has changed
+    if (staffId()) refreshProjectSummary(); // a staff member's page has its own notes and messages
+    else loadBoard().then(() => renderProjects()); // the board's list of who can do a card has changed
     return d;
   } catch (e) { failed(e); return null; }
 }
@@ -2989,8 +2998,11 @@ function teamCard(pg) {
         h('span', { class: 'grow' }, h('span', { class: 't', text: a.name + ' · ' + a.role }),
           h('span', { class: 's', text: (m ? m.name : 'the chat’s model') + ' · ' + staffAccess(a) })),
         a.paused ? h('span', { class: 'pill quiet', text: 'Paused' }) : null,
+        p.lead === a.id ? h('span', { class: 'pill brass', title: 'Plans first, and may plan cards for the others', text: 'Lead' }) : null,
         h('span', { class: 'btn-row' },
           h('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: () => openStaffForm(pg, a) }),
+          h('button', { class: 'btn small', type: 'button', text: p.lead === a.id ? 'No lead' : 'Make lead', title: 'A lead plans first each day and may plan cards for the others, which wait for your approval in their plans',
+            onclick: () => teamAct({ action: 'set_lead', agent: p.lead === a.id ? '' : a.id }, p.lead === a.id ? 'Nobody leads now.' : a.name + ' leads: they plan first, and may plan cards for the others.') }),
           h('button', { class: 'btn small', type: 'button', text: a.paused ? 'Resume' : 'Pause', onclick: () => teamAct({ action: 'pause_staff', agent: a.id, paused: !a.paused }, a.paused ? a.name + ' is back at work.' : a.name + ' is paused: their cards wait in Ready.') }),
           rm));
     })));
@@ -3093,7 +3105,7 @@ function openStaffForm(pg, a) {
 // Today: each staff member's plan (approve or decline it), and a word to one of them or to everyone. Their questions
 // wait with a reply box; the journal keeps what happened, day by day.
 const PLAN_STATE = { drafting: 'Planning its day…', waiting: 'Plan waiting for you', approved: 'Plan approved', declined: 'Plan declined', idle: 'Nothing planned today' };
-const ENTRY_KIND = { plan: 'Plan', approved: 'Approved', declined: 'Declined', result: 'Card', report: 'Report', instruction: 'Instruction', question: 'Question', reply: 'Your answer' };
+const ENTRY_KIND = { plan: 'Plan', approved: 'Approved', declined: 'Declined', result: 'Card', report: 'Report', instruction: 'Instruction', question: 'Question', reply: 'Your answer', handoff: 'Handed on', action: 'Needs you' };
 function sendBox(label, placeholder, send) {
   const box = h('textarea', { rows: '2', maxlength: '2000', placeholder, 'aria-label': label });
   const btn = h('button', { class: 'btn small', type: 'button', text: 'Send' });
@@ -3105,31 +3117,79 @@ function sendBox(label, placeholder, send) {
   });
   return h('div', { class: 'send-box' }, box, btn);
 }
+const STAFF_STATE = { working: 'Working', waiting: 'Plan waiting for you', idle: 'Idle', off: 'Off now', paused: 'Paused' };
+function staffHref(pg, id) { return '#projects/' + encodeURIComponent(pg.project.id) + '/' + encodeURIComponent(id); }
+// A staff member's state now: what it is working on (with Watch), or that its plan waits, or that it is idle or off.
+function staffStatus(t) {
+  const tone = t.status === 'waiting' ? 'brass' : t.status === 'working' ? 'ok' : 'quiet';
+  const out = [h('span', { class: 'pill ' + tone, text: STAFF_STATE[t.status] || t.status })];
+  if (t.running) {
+    out.push(h('span', { class: 'muted', text: ' on “' + boardLine(t.running.title, 60) + '”' }));
+    if (t.running.job && RUNS.on) out.push(h('button', { class: 'btn small', type: 'button', text: 'Watch', onclick: () => openRun(t.running.job) }));
+  }
+  return out;
+}
+// The cards of a plan that waits: each can be changed, moved up or down, given to someone else, or taken out.
+function planCardRows(pg, t) {
+  return h('ol', { class: 'day-cards' }, t.proposed.map((c, i) => h('li', null,
+    h('div', null, h('b', { text: c.title }), c.body ? h('span', { class: 'muted', text: ' — ' + boardLine(c.body, 160) }) : null),
+    h('div', { class: 'btn-row tight' },
+      h('button', { class: 'btn small', type: 'button', text: '↑', title: 'Earlier', disabled: i === 0, onclick: () => teamAct({ action: 'plan_card_move', card: c.id, dir: 'up' }) }),
+      h('button', { class: 'btn small', type: 'button', text: '↓', title: 'Later', disabled: i === t.proposed.length - 1, onclick: () => teamAct({ action: 'plan_card_move', card: c.id, dir: 'down' }) }),
+      h('button', { class: 'btn small', type: 'button', text: 'Change', onclick: () => openPlanCard(pg, t, c) }),
+      h('button', { class: 'btn small', type: 'button', text: 'Take out', onclick: () => teamAct({ action: 'plan_card_remove', card: c.id }, 'Taken out of the plan.') })))));
+}
+function openPlanCard(pg, t, c) {
+  const body = openPanel('Change a planned card', t.name + '’s plan');
+  const title = h('input', { type: 'text', maxlength: '120', autocomplete: 'off' }); title.value = c.title;
+  const detail = h('textarea', { rows: '6', maxlength: '4000' }); detail.value = c.body || '';
+  const who = h('select', { class: 'rule-select', 'aria-label': 'Who does it' }, (pg.team || []).map((a) => h('option', { value: a.name, text: a.name + ' · ' + a.role })));
+  who.value = c.agent;
+  const note = h('textarea', { rows: '2', maxlength: '2000', placeholder: 'Optional: a word to them about this card, read at their next session' });
+  const save = h('button', { class: 'btn primary', type: 'button', text: 'Save' });
+  save.addEventListener('click', async () => {
+    save.disabled = true;
+    const d = await teamAct({ action: 'plan_card', card: c.id, title: title.value, body: detail.value, who: who.value }, 'Changed.');
+    const to = (pg.team || []).find((a) => a.name === who.value);
+    if (d && note.value.trim() && to) await teamAct({ action: 'instruct', agent: to.id, text: 'About “' + title.value.trim() + '”: ' + note.value.trim() });
+    if (d) closePanel(); else save.disabled = false;
+  });
+  body.append(
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Title' }), title),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'What to do' }), h('div', { class: 'field-note', text: 'A fresh session does it, remembering nothing else, so say everything it needs.' }), detail),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Who does it' }), who),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'A word to them' }), note),
+    h('div', { class: 'btn-row' }, save));
+}
+function approveRow(pg, t) {
+  const decline = h('button', { class: 'btn small', type: 'button', text: 'Decline' });
+  decline.addEventListener('click', () => {
+    const why = prompt('Tell ' + t.name + ' why (optional): it reads this before planning again.');
+    if (why === null) return;
+    teamAct({ action: 'decline_plan', agent: t.agent, day: pg.day, why }, 'Declined.');
+  });
+  const n = (t.proposed || []).length;
+  return h('div', { class: 'btn-row' },
+    h('button', { class: 'btn small primary', type: 'button', text: n ? 'Approve ' + n : 'Approve', onclick: () => teamAct({ action: 'approve_plan', agent: t.agent, day: pg.day }, n ? 'Approved: its cards are in Ready.' : 'Approved.') }),
+    t.plan && t.plan.status === 'waiting' ? decline : null);
+}
+function todayRow(pg, t, linked) {
+  const plan = t.plan;
+  const name = linked ? h('a', { href: staffHref(pg, t.agent) }, h('b', { text: t.name })) : h('b', { text: t.name });
+  const row = h('div', { class: 'day-row' },
+    h('div', { class: 'day-head' }, name, h('span', { class: 'muted', text: ' · ' + t.role + ' · ' + t.hours }), h('span', { class: 'day-state' }, ...staffStatus(t))));
+  if (plan) row.append(h('div', { class: 'day-why' }, h('span', { class: 'muted', text: (PLAN_STATE[plan.status] || plan.status) + (plan.why ? ': ' : '') }), plan.why || ''));
+  else if (t.working && t.status !== 'paused') row.append(h('div', { class: 'day-why muted', text: 'It plans its day soon.' }));
+  if ((t.proposed || []).length) row.append(planCardRows(pg, t));
+  if ((t.proposed || []).length || (plan && plan.status === 'waiting')) row.append(approveRow(pg, t));
+  row.append(sendBox('Tell ' + t.name, 'Tell ' + t.name + '… (read at the start of their next session)', (text) => teamAct({ action: 'instruct', agent: t.agent, text }, 'Sent to ' + t.name + '.')));
+  return row;
+}
 function todayCards(pg) {
   const today = pg.today || [];
   if (!today.length) return [];
   const card = h('div', { class: 'card proj-head' }, h('h2', null, 'Today', h('small', { text: pg.day || '' })));
-  for (const t of today) {
-    const plan = t.plan, state = plan ? PLAN_STATE[plan.status] || plan.status : t.working ? 'No plan yet: it plans soon' : 'Off now';
-    const row = h('div', { class: 'day-row' },
-      h('div', { class: 'day-head' }, h('b', { text: t.name }), h('span', { class: 'muted', text: ' · ' + t.role + ' · ' + t.hours }),
-        h('span', { class: 'pill ' + (plan && plan.status === 'waiting' ? 'brass' : plan && plan.status === 'approved' ? 'ok' : 'quiet'), text: state })));
-    if (plan && plan.why) row.append(h('div', { class: 'day-why', text: plan.why }));
-    if ((t.proposed || []).length) {
-      row.append(h('ol', { class: 'day-cards' }, t.proposed.map((c) => h('li', null, h('b', { text: c.title }), c.body ? h('span', { class: 'muted', text: ' — ' + boardLine(c.body, 160) }) : null))));
-      const decline = h('button', { class: 'btn small', type: 'button', text: 'Decline' });
-      decline.addEventListener('click', () => {
-        const why = prompt('Tell ' + t.name + ' why (optional): it reads this before planning again.');
-        if (why === null) return;
-        teamAct({ action: 'decline_plan', agent: t.agent, day: pg.day, why }, 'Declined.');
-      });
-      row.append(h('div', { class: 'btn-row' },
-        h('button', { class: 'btn small primary', type: 'button', text: 'Approve ' + t.proposed.length, onclick: () => teamAct({ action: 'approve_plan', agent: t.agent, day: pg.day }, 'Approved: its cards are in Ready.') }),
-        decline));
-    }
-    row.append(sendBox('Tell ' + t.name, 'Tell ' + t.name + '… (read at the start of their next session)', (text) => teamAct({ action: 'instruct', agent: t.agent, text }, 'Sent to ' + t.name + '.')));
-    card.append(row);
-  }
+  for (const t of today) card.append(todayRow(pg, t, true));
   card.append(h('div', { class: 'day-row' }, h('b', { text: 'The whole team' }),
     sendBox('Tell the whole team', 'Tell everyone… (each reads it at the start of their next session)', (text) => teamAct({ action: 'instruct', text }, 'Sent to the team.'))));
   const out = [card];
@@ -3141,8 +3201,75 @@ function todayCards(pg) {
   }
   return out;
 }
-function journalCard(pg) {
-  const card = h('div', { class: 'card proj-head' }, h('h2', null, 'Journal', h('small', { text: 'last few days' })));
+// Notes you can change: the project's (agent '') or one staff member's own.
+function notesCard(pg, agent, text, max, title, about) {
+  const box = h('textarea', { rows: '6', maxlength: String(max || 16384), 'aria-label': title, placeholder: 'Nothing yet.' }); box.value = text || '';
+  const save = h('button', { class: 'btn small', type: 'button', text: 'Save' });
+  save.addEventListener('click', async () => { save.disabled = true; await teamAct({ action: 'set_notes', agent, text: box.value }, 'Saved.'); save.disabled = false; });
+  return h('div', { class: 'card proj-head' }, h('h2', null, title), h('div', { class: 'field-note', text: about }), box, h('div', { class: 'btn-row' }, save));
+}
+// One staff member's page: its day, what it wants to do next, what waits for its next plan, its notes, what you told
+// it and its journal.
+function staffPage() {
+  const pg = PROJ.page;
+  const pid = projId(), aid = staffId();
+  const back = h('a', { class: 'btn small', href: '#projects/' + encodeURIComponent(pid), text: '‹ ' + (pg && pg.project ? pg.project.name : 'Project') });
+  const t = pg && (pg.today || []).find((x) => x.agent === aid);
+  const a = pg && (pg.team || []).find((x) => x.id === aid);
+  if (!t || !a) return [h('div', { class: 'btn-row' }, back), h('div', { class: 'card empty', text: 'They are not on this project’s staff.' })];
+  const day = h('div', { class: 'card proj-head' }, h('h2', null, a.name, h('small', { text: a.role })), todayRow(pg, t, false));
+  const next = h('div', { class: 'card proj-head' }, h('h2', null, 'Wants to do next'));
+  if (!t.next.length) next.append(h('div', { class: 'empty', text: 'Its next report says. Until then, you can add things to its next plan below.' }));
+  else next.append(h('div', { class: 'rows' }, t.next.map((x) => h('div', { class: 'staff-row' }, h('span', { class: 'grow', text: x }),
+    h('button', { class: 'btn small', type: 'button', text: 'Add to next plan', disabled: t.wishes.some((w) => w.text === x), onclick: () => teamAct({ action: 'wish', agent: aid, text: x }, 'Its next plan is given it.') })))));
+  const wishes = h('div', { class: 'card proj-head' }, h('h2', null, 'For its next plan', h('small', { text: String(t.wishes.length) })),
+    h('div', { class: 'field-note', text: 'Given to it when it next plans its day; each becomes a card, or it says why not.' }));
+  if (t.wishes.length) wishes.append(h('div', { class: 'rows' }, t.wishes.map((w) => h('div', { class: 'staff-row' }, h('span', { class: 'grow', text: w.text }),
+    h('button', { class: 'btn small', type: 'button', text: 'Remove', onclick: () => teamAct({ action: 'drop_wish', agent: aid, wish: w.id }) })))));
+  wishes.append(sendBox('Add to its next plan', 'Something to put in its next plan…', (text) => teamAct({ action: 'wish', agent: aid, text }, 'Added to its next plan.')));
+  const told = h('div', { class: 'card proj-head' }, h('h2', null, 'What you told it'));
+  const msgs = pg.told || [];
+  if (!msgs.length) told.append(h('div', { class: 'empty', text: 'Nothing yet.' }));
+  else told.append(h('div', { class: 'rows' }, msgs.map((m) => h('div', { class: 'feed-row' },
+    h('span', { class: 'when', text: fmtWhen(new Date(m.at)) + (m.team ? ' · to everyone' : '') + ' · ' + (m.read ? 'read' : 'not read yet') }),
+    h('div', { class: 'run-result journal-text', text: m.text })))));
+  return [h('div', { class: 'btn-row' }, back), day, next, wishes,
+    notesCard(pg, aid, pg.own_notes, pg.max_own_notes, 'Its working notes', 'Given to it at the start of every session. It adds to them with note_mine; you can change them.'),
+    told, journalCard(pg, '14 days')];
+}
+// Needs you: what staff wanted to do that needs your approval. Each was kept exactly as asked; allowing it runs that
+// call as it is, later, without asking a model again.
+const ACTION_STATE = { allowed: 'Allowed: starts when there is room', running: 'Running now', done: 'Done', failed: 'Failed', refused: 'Not allowed', expired: 'Not answered in a week' };
+function needsYouCards(pg) {
+  const acts = pg.actions || [];
+  const open = acts.filter((a) => a.status === 'pending'), moving = acts.filter((a) => a.status === 'allowed' || a.status === 'running'), past = acts.filter((a) => !['pending', 'allowed', 'running'].includes(a.status));
+  if (!acts.length) return [];
+  const card = h('div', { class: 'card proj-head needs-you' }, h('h2', null, 'Needs you', h('small', { text: open.length ? open.length + ' waiting' : 'nothing waiting' })));
+  if (open.length) card.append(h('div', { class: 'field-note', text: 'Your staff wanted to do these, which need your OK. Each is kept exactly as asked: allowing it does just that, as shown.' }));
+  for (const a of open) {
+    const refuse = h('button', { class: 'btn small', type: 'button', text: 'Don’t allow' });
+    refuse.addEventListener('click', () => {
+      const why = prompt('Tell ' + a.who + ' why (optional):');
+      if (why === null) return;
+      teamAct({ action: 'refuse_action', action_id: a.id, why }, 'Not allowed: ' + a.who + ' is told.');
+    });
+    card.append(h('div', { class: 'day-row' },
+      h('div', { class: 'day-head' }, h('b', { text: a.who }), h('span', { class: 'muted', text: ' · ' + a.tool + ' · ' + fmtWhen(new Date(a.at)) })),
+      a.flagged ? h('div', { class: 'note', text: 'Asked after reading outside content (a page, a mail or another agent’s work): check it was not steered.' }) : null,
+      h('pre', { class: 'action-shown', text: a.shown }),
+      a.why ? h('div', { class: 'muted', text: a.why }) : null,
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn small primary', type: 'button', text: 'Allow', onclick: () => teamAct({ action: 'allow_action', action_id: a.id }, 'Allowed: it runs as soon as the project has room.') }),
+        refuse)));
+  }
+  for (const a of moving.concat(past.slice(0, 5))) {
+    card.append(h('div', { class: 'feed-row' }, h('span', { class: 'when', text: a.who + ' · ' + (ACTION_STATE[a.status] || a.status) + (a.settled ? ' · ' + fmtWhen(new Date(a.settled)) : '') }),
+      h('div', { class: 'run-result journal-text', text: a.tool + ': ' + boardLine(a.shown, 200) + (a.result ? '\n' + boardLine(a.result, 300) : '') })));
+  }
+  return [card];
+}
+function journalCard(pg, span) {
+  const card = h('div', { class: 'card proj-head' }, h('h2', null, 'Journal', h('small', { text: span || 'last few days' })));
   const entries = pg.journal || [];
   if (!entries.length) { card.append(h('div', { class: 'empty', text: 'Nothing yet. Plans, what each card came to, reports and your instructions are kept here, day by day, for 90 days.' })); return card; }
   let day = '';

@@ -239,3 +239,64 @@ func TestTheReportAndTheBriefing(t *testing.T) {
 		t.Fatal(prompt)
 	}
 }
+
+func TestThePersonCanAddToANextPlanAndChangeNotes(t *testing.T) {
+	w, r := workdayRig(t, false)
+	var told []string
+	w.Notify = func(title, body, path string) { told = append(told, title+"|"+path) }
+	r = tool.NewRegistry()
+	RegisterWorkday(r, w, SessionPlan)
+	if err := w.Store.Wish(w.Project.ID, "a1", "Call the Ikeja shop"); err != nil {
+		t.Fatal(err)
+	}
+	if prompt, _ := w.PlanPrompt(); !strings.Contains(prompt, "Call the Ikeja shop") {
+		t.Fatal(prompt)
+	}
+	if _, err := call(t, r, "plan_set", `{"why":"x","cards":[{"title":"Call Ikeja","detail":"y"}]}`); err != nil {
+		t.Fatal(err)
+	}
+	if ws, _ := w.Store.Wishes(w.Project.ID, "a1"); len(ws) != 0 {
+		t.Fatal("what was asked stayed after the plan was set")
+	}
+	if len(told) != 1 || !strings.Contains(told[0], "Mia’s plan waits for you") || !strings.HasSuffix(told[0], "/#projects/"+w.Project.ID) {
+		t.Fatalf("%v", told)
+	}
+	for i := 0; i < MaxWishes; i++ {
+		w.Store.Wish(w.Project.ID, "a1", "x")
+	}
+	if err := w.Store.Wish(w.Project.ID, "a1", "one too many"); err == nil {
+		t.Fatal("no limit")
+	}
+	if err := w.Store.SetNotes(w.Project.ID, "a1", strings.Repeat("x", MaxOwnNotes+1)); err == nil {
+		t.Fatal("notes over their size")
+	}
+	w.Store.SetNotes(w.Project.ID, "", "Prices in naira.")
+	if n, _ := w.Store.Notes(w.Project.ID, ""); n != "Prices in naira." {
+		t.Fatal(n)
+	}
+}
+
+func TestWantsNextReadsAReport(t *testing.T) {
+	got := WantsNext("Done:\n- a\nNext:\n- Call them\n- Write it up\nQuestions:\n- q")
+	if len(got) != 2 || got[0] != "Call them" || got[1] != "Write it up" {
+		t.Fatalf("%v", got)
+	}
+	if WantsNext("Done:\n- a") != nil {
+		t.Fatal("no Next")
+	}
+}
+
+func TestApprovingCardsMovedToSomeoneLeavesTheirPlanAlone(t *testing.T) {
+	w, r := workdayRig(t, false)
+	call(t, r, "plan_set", `{"why":"x","cards":[{"title":"a","detail":"b"}]}`)
+	ola := persona.Agent{ID: "a2", Name: "Ola", Role: "Writer", Project: w.Project.ID}
+	w.Store.SetPlan(w.Project.ID, "a2", w.Day, PlanDeclined, "")
+	cards, _ := w.Cards.List(Gateway, w.Project.ChatID)
+	w.Cards.Edit(Gateway, w.Project.ChatID, cards[0].ID, func(c *kanban.Card) { c.Agent = "Ola" })
+	if n, err := Approve(w.Store, w.Cards, w.Project, ola, w.Day); err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+	if p, _, _ := w.Store.PlanOf(w.Project.ID, "a2", w.Day); p.Status != PlanDeclined {
+		t.Fatalf("Ola's declined plan became %s", p.Status)
+	}
+}

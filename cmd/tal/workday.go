@@ -1,10 +1,14 @@
 package main
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"talaria/internal/cron"
+	"talaria/internal/kanban"
 	"talaria/internal/persona"
 	"talaria/internal/project"
 )
@@ -13,6 +17,7 @@ import (
 // the end a session to report on it. It is asked at each look of the web service's scheduler, and does its work at
 // most once a minute: there is no schedule per staff member to keep in step, so changing hours applies at once.
 type workday struct {
+	ctl      cron.Control // the scheduler it was last given, for poke
 	projects *project.Store
 	agents   *persona.Store
 	jobs     *cron.Store
@@ -40,17 +45,30 @@ func (w *workday) tick(ctl cron.Control, now time.Time) {
 		return
 	}
 	w.last = now
+	w.ctl = ctl
 	w.mu.Unlock()
 	list, err := w.projects.List()
 	if err != nil {
 		return
 	}
+	w.actions(ctl, list, now)
 	for _, p := range list {
 		if p.Status != project.Active || (w.open != nil && !w.open(p)) {
 			continue
 		}
-		for i, a := range w.agents.Team(p.ID) {
-			if a.Paused {
+		team := w.agents.Team(p.ID)
+		// A lead plans first, and the others wait for its plan (for half an hour at most), so its suggestions are on
+		// the board when they plan.
+		wait := false
+		if i := slices.IndexFunc(team, func(a persona.Agent) bool { return a.ID == p.Lead }); i >= 0 {
+			lead := team[i]
+			team = append(append([]persona.Agent{lead}, team[:i]...), team[i+1:]...)
+			start, _, working := p.HoursOf(lead).Day(now)
+			plan, planned, _ := w.projects.PlanOf(p.ID, lead.ID, project.DayOf(now))
+			wait = !lead.Paused && working && now.Before(start.Add(planCutoff)) && (!planned || plan.Status == project.PlanDrafting)
+		}
+		for i, a := range team {
+			if a.Paused || wait && a.ID != p.Lead {
 				continue
 			}
 			w.step(ctl, p, a, i, now)
@@ -104,4 +122,132 @@ func busy(ctl cron.Control, p project.Project) bool {
 		}
 	}
 	return n >= p.Running
+}
+
+// projectLines writes the digest's line for each project that did something in the window or waits for the person:
+// "Acme: 3 cards finished, Mia’s plan waits for you, 1 question for you, $1.20 spent today".
+func projectLines(projects *project.Store, agents *persona.Store, cards *kanban.Store, spent func(id string) float64) func(since, until time.Time) []string {
+	return func(since, until time.Time) []string {
+		if projects == nil {
+			return nil
+		}
+		list, err := projects.List()
+		if err != nil {
+			return nil
+		}
+		day := project.DayOf(until)
+		var out []string
+		for _, p := range list {
+			if p.Status == project.Archived {
+				continue
+			}
+			var parts []string
+			if cards != nil {
+				finished, failed := 0, 0
+				cs, _ := cards.List(project.Gateway, p.ChatID)
+				for _, c := range cs {
+					if c.Finished.Before(since) || c.Finished.After(until) {
+						continue
+					}
+					if c.Status != "" {
+						failed++
+					} else {
+						finished++
+					}
+				}
+				if finished > 0 {
+					parts = append(parts, plural(finished, "card finished", "cards finished"))
+				}
+				if failed > 0 {
+					parts = append(parts, plural(failed, "card did not finish", "cards did not finish"))
+				}
+			}
+			if agents != nil {
+				plans, _ := projects.Plans(p.ID, day)
+				for _, pl := range plans {
+					if pl.Status != project.PlanWaiting {
+						continue
+					}
+					if a, ok := agents.Get(pl.Agent); ok {
+						parts = append(parts, a.Name+"’s plan waits for you")
+					}
+				}
+			}
+			if q, _ := projects.Questions(p.ID); len(q) > 0 {
+				parts = append(parts, plural(len(q), "question for you", "questions for you"))
+			}
+			if len(parts) == 0 {
+				continue
+			}
+			if spent != nil {
+				if d := spent(p.ID); d > 0 {
+					parts = append(parts, fmt.Sprintf("$%.2f spent today", d))
+				}
+			}
+			out = append(out, p.Name+": "+strings.Join(parts, ", "))
+		}
+		return out
+	}
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// poke looks again now, for something the person just allowed.
+func (w *workday) poke() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	ctl := w.ctl
+	w.last = time.Time{}
+	w.mu.Unlock()
+	if ctl != nil {
+		w.tick(ctl, time.Now())
+	}
+}
+
+// actions starts the requests the person allowed, each as soon as its project has room for a task, whatever the hour:
+// the person said yes to it. Requests that waited a week are let go, and their staff told.
+func (w *workday) actions(ctl cron.Control, list []project.Project, now time.Time) {
+	if expired, _ := w.projects.Expire(now); len(expired) > 0 {
+		for _, a := range expired {
+			w.projects.Log(a.Project, a.Agent, a.Who, project.EntryAction, "Not answered within a week, so it was let go: "+a.Describe())
+			w.projects.Instruct(a.Project, []string{a.Agent}, false, "Your request was not answered within a week, so it will not be done: "+a.Describe())
+		}
+	}
+	allowed, err := w.projects.Allowed()
+	if err != nil || len(allowed) == 0 {
+		return
+	}
+	byID := map[string]project.Project{}
+	for _, p := range list {
+		byID[p.ID] = p
+	}
+	for _, act := range allowed {
+		p, ok := byID[act.Project]
+		a, found := w.agents.Get(act.Agent)
+		if !ok || p.Status == project.Archived || !found {
+			w.projects.Settle(act.Project, act.ID, project.ActionAllowed, project.ActionFailed, "not run: the project or the staff member who asked is gone")
+			continue
+		}
+		if busy(ctl, p) {
+			continue
+		}
+		job := cron.Job{Name: a.Name + ": " + act.Tool + " (approved)", Prompt: "(an approved request)", Gateway: project.Gateway, ChatID: p.ChatID, Agent: a.Name,
+			Session: project.SessionAction, Action: act.ID, TimeoutSec: 10 * 60}
+		if ok, _ := w.projects.Settle(act.Project, act.ID, project.ActionAllowed, project.ActionRunning, ""); !ok {
+			continue // started already
+		}
+		if _, err := cron.StartTask(w.jobs, ctl, job); err != nil {
+			w.projects.Settle(act.Project, act.ID, project.ActionRunning, project.ActionAllowed, "")
+			if w.logf != nil {
+				w.logf("project %s: an approved request could not start: %v", p.ID, err)
+			}
+		}
+	}
 }

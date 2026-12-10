@@ -65,9 +65,11 @@ type Project struct {
 	// within them. Unset (an older project) is persona.DefaultHours.
 	Hours persona.Hours `json:"hours"`
 	// AutoPlan starts its staff's plans without waiting for approval.
-	AutoPlan bool      `json:"auto_plan,omitempty"`
-	Created  time.Time `json:"created"`
-	Updated  time.Time `json:"updated"`
+	AutoPlan bool `json:"auto_plan,omitempty"`
+	// Lead is the staff member (by ID) who plans first and may suggest cards to the others; "" is no lead.
+	Lead    string    `json:"lead,omitempty"`
+	Created time.Time `json:"created"`
+	Updated time.Time `json:"updated"`
 }
 
 // WorkHours are its hours, or the default when it has none yet.
@@ -157,6 +159,30 @@ CREATE TABLE IF NOT EXISTS project_notes(
 	agent TEXT NOT NULL,
 	text TEXT NOT NULL,
 	PRIMARY KEY(project, agent)
+);
+CREATE TABLE IF NOT EXISTS project_actions(
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	project TEXT NOT NULL,
+	agent TEXT NOT NULL,
+	who TEXT NOT NULL,
+	card TEXT NOT NULL DEFAULT '',
+	tool TEXT NOT NULL,
+	args TEXT NOT NULL,
+	shown TEXT NOT NULL,
+	why TEXT NOT NULL DEFAULT '',
+	flagged INTEGER NOT NULL DEFAULT 0,
+	at INTEGER NOT NULL,
+	status TEXT NOT NULL,
+	result TEXT NOT NULL DEFAULT '',
+	settled INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS project_actions_status ON project_actions(project, status);
+CREATE TABLE IF NOT EXISTS project_wishes(
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	project TEXT NOT NULL,
+	agent TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	text TEXT NOT NULL
 );
 `
 
@@ -461,7 +487,7 @@ func (s *Store) Delete(id string) error {
 	if _, err := tx.Exec(`DELETE FROM projects WHERE id = ?`, p.ID); err != nil {
 		return err
 	}
-	for _, t := range []string{"project_feed", "project_plans", "project_journal", "project_messages", "project_notes"} {
+	for _, t := range []string{"project_feed", "project_plans", "project_journal", "project_messages", "project_notes", "project_wishes", "project_actions"} {
 		if _, err := tx.Exec(`DELETE FROM `+t+` WHERE project = ?`, p.ID); err != nil {
 			return err
 		}

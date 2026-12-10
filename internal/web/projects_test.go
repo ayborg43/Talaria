@@ -286,3 +286,96 @@ func TestAProjectsDayIsRunFromItsPage(t *testing.T) {
 		t.Fatal("instructions for someone let go stayed")
 	}
 }
+
+func TestAPlanCanBeChangedAndAStaffMemberHasItsOwnPage(t *testing.T) {
+	r, _, _ := boardRig(t)
+	r.srv.Projects = &project.Store{Path: r.srv.Cards.Path}
+	r.srv.Staffing = &project.Staffing{Agents: r.srv.Agents}
+	_, v := r.projects(map[string]any{"action": "add", "name": "Acme", "spend_per_day": 3})
+	id := v.Project
+	p, _ := r.srv.Projects.Get(id)
+	mia, _ := r.srv.Agents.Save(persona.Agent{Project: id, Role: "Marketer", Name: "Mia", Instructions: "x"})
+	ola, _ := r.srv.Agents.Save(persona.Agent{Project: id, Role: "Writer", Name: "Ola", Instructions: "x"})
+	w := project.Workday{Store: r.srv.Projects, Cards: r.srv.Cards, Project: p, Agent: mia, Day: project.DayOf(time.Now())}
+	reg := tool.NewRegistry()
+	project.RegisterWorkday(reg, w, project.SessionPlan)
+	plan, _ := reg.Get("plan_set")
+	if _, err := plan.Run(context.Background(), json.RawMessage(`{"why":"x","cards":[{"title":"One","detail":"1"},{"title":"Two","detail":"2"},{"title":"Three","detail":"3"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	type today struct {
+		Agent    string         `json:"agent"`
+		Status   string         `json:"status"`
+		Proposed []kanban.Card  `json:"proposed"`
+		Wishes   []project.Wish `json:"wishes"`
+		Next     []string       `json:"next"`
+	}
+	type page struct {
+		Today    []today           `json:"today"`
+		Notes    string            `json:"notes"`
+		OwnNotes string            `json:"own_notes"`
+		Told     []project.Message `json:"told"`
+	}
+	get := func(q string) page {
+		t.Helper()
+		_, body := r.do("GET", "/api/projects/"+id+q, nil)
+		var pg page
+		json.Unmarshal(body, &pg)
+		return pg
+	}
+	post := func(in map[string]any) int {
+		t.Helper()
+		in["id"] = id
+		resp, _ := r.do("POST", "/api/projects", in)
+		return resp.StatusCode
+	}
+	pg := get("")
+	cards := pg.Today[0].Proposed
+	if pg.Today[0].Status != "waiting" || len(cards) != 3 {
+		t.Fatalf("%+v", pg.Today[0])
+	}
+	// Reorder, change, give to someone else, take out.
+	if post(map[string]any{"action": "plan_card_move", "card": cards[2].ID, "dir": "up"}) != 200 {
+		t.Fatal("move")
+	}
+	if got := get("").Today[0].Proposed; got[1].Title != "Three" || got[2].Title != "Two" {
+		t.Fatalf("order: %s %s", got[1].Title, got[2].Title)
+	}
+	if post(map[string]any{"action": "plan_card", "card": cards[0].ID, "title": "One, better", "who": "Ola"}) != 200 {
+		t.Fatal("change")
+	}
+	if post(map[string]any{"action": "plan_card", "card": cards[0].ID, "who": "Nobody"}) != 404 {
+		t.Fatal("given to someone not on the staff")
+	}
+	if post(map[string]any{"action": "plan_card_remove", "card": cards[1].ID}) != 200 {
+		t.Fatal("remove")
+	}
+	pg = get("")
+	if len(pg.Today[0].Proposed) != 1 || len(pg.Today[1].Proposed) != 1 || pg.Today[1].Proposed[0].Title != "One, better" {
+		t.Fatalf("%+v", pg.Today)
+	}
+	// Only a card that waits can be changed here.
+	r.srv.Cards.Move(project.Gateway, p.ChatID, cards[2].ID, kanban.Ready)
+	if post(map[string]any{"action": "plan_card_remove", "card": cards[2].ID}) != 409 {
+		t.Fatal("an approved card was changed from the plan")
+	}
+	// Notes, what to put in the next plan, what it was told.
+	if post(map[string]any{"action": "set_notes", "text": "Prices in naira."}) != 200 || post(map[string]any{"action": "set_notes", "agent": ola.ID, "text": "Shop 12 next."}) != 200 {
+		t.Fatal("notes")
+	}
+	if post(map[string]any{"action": "wish", "agent": ola.ID, "text": "Call Ikeja"}) != 200 {
+		t.Fatal("wish")
+	}
+	post(map[string]any{"action": "instruct", "agent": ola.ID, "text": "Lagos first."})
+	r.srv.Projects.Log(id, ola.ID, "Ola", project.EntryReport, "Done:\n- a\nNext:\n- Write the post")
+	pg = get("?agent=" + ola.ID)
+	if pg.Notes != "Prices in naira." || pg.OwnNotes != "Shop 12 next." || len(pg.Told) != 1 || pg.Told[0].Read {
+		t.Fatalf("staff page: %+v", pg)
+	}
+	if o := pg.Today[1]; len(o.Wishes) != 1 || len(o.Next) != 1 || o.Next[0] != "Write the post" {
+		t.Fatalf("%+v", o)
+	}
+	if post(map[string]any{"action": "drop_wish", "agent": ola.ID, "wish": pg.Today[1].Wishes[0].ID}) != 200 || len(get("").Today[1].Wishes) != 0 {
+		t.Fatal("drop wish")
+	}
+}

@@ -80,6 +80,10 @@ type Card struct {
 	// been approved yet. A proposed card waits in Backlog, which never runs; moving it to Ready approves it.
 	Planned  string `json:"planned,omitempty"`
 	Proposed bool   `json:"proposed,omitempty"`
+	// By is the staff member who gave it to the one doing it (a lead's suggestion, or a handoff); From is the card it
+	// was handed on from.
+	By   string `json:"by,omitempty"`
+	From string `json:"from,omitempty"`
 	// Job is the background task running it or that last ran it; it is how the app opens the run.
 	Job string `json:"job,omitempty"`
 	// Status is "" or how the last run ended badly (StatusFailed, StatusCancelled, StatusLost).
@@ -827,4 +831,41 @@ func (s *Store) Finish(card, job, status, result string) (Card, bool) {
 		return nil
 	})
 	return c, moved && err == nil
+}
+
+// Swap trades the places of two cards in the same column, to reorder it.
+func (s *Store) Swap(gateway string, chatID int64, a, b string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	db, err := s.db()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	ca, err := get(db, gateway, chatID, a)
+	if err != nil {
+		return err
+	}
+	cb, err := get(db, gateway, chatID, b)
+	if err != nil {
+		return err
+	}
+	if ca.Column != cb.Column {
+		return errors.New("the cards are in different columns")
+	}
+	if ca.Pos == cb.Pos {
+		cb.Pos++
+	}
+	ca.Pos, cb.Pos = cb.Pos, ca.Pos
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, c := range []Card{ca, cb} {
+		if err := insert(tx.Exec, c, true); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

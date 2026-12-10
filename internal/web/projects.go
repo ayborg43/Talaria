@@ -24,6 +24,7 @@ type projectView struct {
 	Cards      int     `json:"cards"`
 	Running    int     `json:"running_now"`
 	Waiting    int     `json:"waiting"` // in Review, for the person to look at
+	SpentMonth float64 `json:"spent_month"`
 }
 
 func (s *Server) projectsOn() bool { return s.Projects != nil && s.Cards != nil }
@@ -32,6 +33,7 @@ func (s *Server) viewOf(p project.Project) projectView {
 	v := projectView{Project: p}
 	if s.Spend != nil && s.Spend.Ledger != nil {
 		v.SpentToday = s.Spend.Ledger.ProjectCost(p.ID, s.Spend.Prices)
+		v.SpentMonth = s.Spend.Ledger.ProjectMonthCost(p.ID, s.Spend.Prices)
 	}
 	if cards, err := s.Cards.List(project.Gateway, p.ChatID); err == nil {
 		v.Cards = len(cards)
@@ -115,6 +117,12 @@ type todayView struct {
 	Working  bool          `json:"working"` // within its hours now
 	Plan     *project.Plan `json:"plan,omitempty"`
 	Proposed []kanban.Card `json:"proposed"`
+	// Status is how it is now: working (a card is running), waiting (its plan waits for you), paused, off (outside its
+	// hours) or idle.
+	Status  string         `json:"status"`
+	Running *kanban.Card   `json:"running,omitempty"`
+	Next    []string       `json:"next"`   // what its last report said it wants to do next
+	Wishes  []project.Wish `json:"wishes"` // what you asked it to put in its next plan
 }
 
 // workdayState is a project's day: each staff member's plan, the questions waiting for the person, the journal of the
@@ -129,22 +137,81 @@ func (s *Server) workdayState(p project.Project, days int, agent string) map[str
 	}
 	plans, _ := s.Projects.Plans(p.ID, day)
 	cards, _ := s.Cards.List(project.Gateway, p.ChatID)
+	recent, _ := s.Projects.Journal(p.ID, "", 14) // for each one's last report
 	var today []todayView
 	for _, a := range s.Agents.Team(p.ID) {
 		h := p.HoursOf(a)
-		v := todayView{Agent: a.ID, Name: a.Name, Role: a.Role, Hours: h.String(), Working: h.Within(now), Proposed: []kanban.Card{}}
+		v := todayView{Agent: a.ID, Name: a.Name, Role: a.Role, Hours: h.String(), Working: h.Within(now), Proposed: []kanban.Card{}, Next: []string{}, Wishes: []project.Wish{}}
 		for i := range plans {
 			if plans[i].Agent == a.ID {
 				v.Plan = &plans[i]
 			}
 		}
 		for _, c := range cards {
-			if c.Proposed && strings.EqualFold(c.Agent, a.Name) {
-				c.Gateway, c.ChatID = "", 0
+			if !strings.EqualFold(c.Agent, a.Name) {
+				continue
+			}
+			c.Gateway, c.ChatID = "", 0
+			if c.Proposed {
 				v.Proposed = append(v.Proposed, c)
 			}
+			if c.Column == kanban.Running && v.Running == nil {
+				run := c
+				v.Running = &run
+			}
+		}
+		for _, e := range recent { // newest first
+			if e.Agent == a.ID && e.Kind == project.EntryReport {
+				if n := project.WantsNext(e.Text); n != nil {
+					v.Next = n
+				}
+				break
+			}
+		}
+		if ws, _ := s.Projects.Wishes(p.ID, a.ID); ws != nil {
+			v.Wishes = ws
+		}
+		switch {
+		case a.Paused:
+			v.Status = "paused"
+		case v.Running != nil:
+			v.Status = "working"
+		case v.Plan != nil && v.Plan.Status == project.PlanWaiting:
+			v.Status = "waiting"
+		case !v.Working:
+			v.Status = "off"
+		default:
+			v.Status = "idle"
 		}
 		today = append(today, v)
+	}
+	notes, _ := s.Projects.Notes(p.ID, "")
+	out["notes"] = notes
+	acts, _ := s.Projects.Actions(p.ID)
+	if acts == nil {
+		acts = []project.Action{}
+	}
+	for i := range acts {
+		if s.Scrub != nil {
+			acts[i].Shown, acts[i].Result = s.Scrub(acts[i].Shown), s.Scrub(acts[i].Result)
+		}
+		acts[i].Args = "" // the page shows what the call does; its raw arguments stay on the server
+	}
+	out["actions"] = acts
+	out["max_notes"] = project.MaxProjectNotes
+	out["max_own_notes"] = project.MaxOwnNotes
+	if agent != "" { // one staff member's page: its own notes and what you told it
+		own, _ := s.Projects.Notes(p.ID, agent)
+		out["own_notes"] = own
+		told := []project.Message{}
+		if ms, err := s.Projects.Messages(p.ID, 200); err == nil {
+			for _, m := range ms {
+				if m.Agent == agent && len(told) < 30 {
+					told = append(told, m)
+				}
+			}
+		}
+		out["told"] = told
 	}
 	if today != nil {
 		out["today"] = today
@@ -215,6 +282,13 @@ func (s *Server) teamPost(w http.ResponseWriter, r *http.Request, p project.Proj
 		Why      string         `json:"why"`
 		Text     string         `json:"text"`
 		Question int64          `json:"question"`
+		Card     string         `json:"card"`
+		Title    *string        `json:"title"`
+		Body     *string        `json:"body"`
+		Who      *string        `json:"who"` // the name of the staff member to do a planned card
+		Dir      string         `json:"dir"` // up or down
+		Wish     int64          `json:"wish"`
+		Action   int64          `json:"action_id"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		fail(w, http.StatusBadRequest, "that could not be read")
@@ -309,6 +383,9 @@ func (s *Server) teamPost(w http.ResponseWriter, r *http.Request, p project.Proj
 			return
 		}
 		s.Projects.ForgetStaff(p.ID, a.ID)
+		if p.Lead == a.ID {
+			s.Projects.Update(p.ID, func(x *project.Project) { x.Lead = "" })
+		}
 		s.Projects.Log(p.ID, a.ID, a.Name, project.EntryInstruction, a.Name+" was let go.")
 	case "approve_plan", "decline_plan":
 		a, ok := member()
@@ -367,6 +444,129 @@ func (s *Server) teamPost(w http.ResponseWriter, r *http.Request, p project.Proj
 			return
 		}
 		s.Projects.Log(p.ID, q.Agent, "you", project.EntryReply, "To "+q.Who+": "+in.Text)
+	case "set_notes":
+		agent := ""
+		if strings.TrimSpace(in.Agent) != "" {
+			a, ok := member()
+			if !ok {
+				return
+			}
+			agent = a.ID
+		}
+		if err := s.Projects.SetNotes(p.ID, agent, in.Text); err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	case "plan_card", "plan_card_remove", "plan_card_move":
+		c, err := s.Cards.Get(project.Gateway, p.ChatID, in.Card)
+		if err != nil {
+			fail(w, http.StatusNotFound, "that card is not on this project's board")
+			return
+		}
+		if !c.Proposed {
+			fail(w, http.StatusConflict, "only a card that waits for approval can be changed here: it may have been approved already")
+			return
+		}
+		switch action {
+		case "plan_card":
+			who := c.Agent
+			if in.Who != nil {
+				a, ok := s.Agents.Member(p.ID, strings.TrimSpace(*in.Who))
+				if !ok {
+					fail(w, http.StatusNotFound, "that is not one of this project's staff")
+					return
+				}
+				who = a.Name
+			}
+			_, err = s.Cards.Edit(project.Gateway, p.ChatID, c.ID, func(e *kanban.Card) {
+				if in.Title != nil {
+					e.Title = *in.Title
+				}
+				if in.Body != nil {
+					e.Body = *in.Body
+				}
+				e.Agent = who
+			})
+		case "plan_card_remove":
+			err = s.Cards.Delete(project.Gateway, p.ChatID, c.ID)
+		default:
+			list, _ := s.Cards.List(project.Gateway, p.ChatID)
+			var same []kanban.Card
+			for _, o := range list {
+				if o.Proposed && strings.EqualFold(o.Agent, c.Agent) {
+					same = append(same, o)
+				}
+			}
+			i := slices.IndexFunc(same, func(o kanban.Card) bool { return o.ID == c.ID })
+			j := i - 1
+			if in.Dir == "down" {
+				j = i + 1
+			}
+			if i < 0 || j < 0 || j >= len(same) {
+				break
+			}
+			err = s.Cards.Swap(project.Gateway, p.ChatID, c.ID, same[j].ID)
+		}
+		if err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	case "wish", "drop_wish":
+		a, ok := member()
+		if !ok {
+			return
+		}
+		if action == "drop_wish" {
+			s.Projects.DropWish(p.ID, a.ID, in.Wish)
+			break
+		}
+		if err := s.Projects.Wish(p.ID, a.ID, in.Text); err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.Projects.Log(p.ID, a.ID, "you", project.EntryInstruction, "For "+a.Name+"’s next plan: "+in.Text)
+	case "allow_action", "refuse_action":
+		act, err := s.Projects.ActionOf(p.ID, in.Action)
+		if err != nil {
+			fail(w, http.StatusNotFound, err.Error())
+			return
+		}
+		to := project.ActionAllowed
+		if action == "refuse_action" {
+			to = project.ActionRefused
+		}
+		if ok, err := s.Projects.Settle(p.ID, act.ID, project.ActionPending, to, ""); err != nil || !ok {
+			fail(w, http.StatusConflict, "that request no longer waits: it was answered already or let go")
+			return
+		}
+		if to == project.ActionAllowed {
+			s.Projects.Log(p.ID, act.Agent, "you", project.EntryAction, "Allowed: "+act.Describe())
+			if s.ProjectsKick != nil {
+				s.ProjectsKick()
+			}
+			break
+		}
+		text := "Not allowed: " + act.Describe()
+		tell := "The person did not allow your request, so it will not be done: " + act.Describe() + "\nDo not look for another way to do the same thing."
+		if why := strings.TrimSpace(in.Why); why != "" {
+			text += "\nWhy: " + why
+			tell += "\nWhy: " + why
+		}
+		s.Projects.Log(p.ID, act.Agent, "you", project.EntryAction, text)
+		s.Projects.Instruct(p.ID, []string{act.Agent}, false, tell)
+	case "set_lead":
+		lead := ""
+		if strings.TrimSpace(in.Agent) != "" {
+			a, ok := member()
+			if !ok {
+				return
+			}
+			lead = a.ID
+		}
+		if _, err := s.Projects.Update(p.ID, func(x *project.Project) { x.Lead = lead }); err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	p, _ = s.Projects.Get(p.ID)
 	for k, v := range s.teamState(p) {
@@ -431,7 +631,8 @@ func (s *Server) projectsPost(w http.ResponseWriter, r *http.Request) {
 	}
 	var p project.Project
 	switch in.Action {
-	case "propose_staff", "estimate_staff", "hire", "update_staff", "pause_staff", "let_go", "approve_plan", "decline_plan", "instruct", "reply":
+	case "propose_staff", "estimate_staff", "hire", "update_staff", "pause_staff", "let_go", "approve_plan", "decline_plan", "instruct", "reply",
+		"set_notes", "plan_card", "plan_card_remove", "plan_card_move", "wish", "drop_wish", "allow_action", "refuse_action", "set_lead":
 		p, err := s.Projects.Get(in.ID)
 		if err != nil {
 			fail(w, http.StatusNotFound, err.Error())

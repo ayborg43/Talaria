@@ -57,6 +57,9 @@ object BoardWidget {
             count(R.id.widget_board_running, s.running, R.color.widget_chip_work_text)
             count(R.id.widget_board_review, s.review, R.color.widget_chip_ask_text) // a card in Review is waiting for you
         }
+        val project = (ctx.applicationContext as TalariaApp).repo.store.widgetProjectName
+        v.setViewVisibility(R.id.widget_board_project, if (project.isEmpty()) View.GONE else View.VISIBLE)
+        v.setTextViewText(R.id.widget_board_project, project)
         v.setOnClickPendingIntent(R.id.widget_board_root, open(ctx))
         return v
     }
@@ -80,7 +83,7 @@ object BoardWidget {
         if (ids(ctx).isEmpty()) return
         val repo = (ctx.applicationContext as TalariaApp).repo
         if (!repo.store.signedIn) { push(ctx, BoardWidgetState()); return }
-        val board = withTimeoutOrNull(15_000) { runCatching { repo.api.getJson<BoardDto>("/api/board") }.getOrNull() } ?: return
+        val board = withTimeoutOrNull(15_000) { runCatching { repo.api.getJson<BoardDto>(app.talaria.ui.screens.boardPath(repo.store.widgetProject)) }.getOrNull() } ?: return
         pushBoard(ctx, board)
     }
 }

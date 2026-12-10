@@ -41,12 +41,13 @@ type Input struct {
 	Zone         *time.Location
 	Calls        []Call
 	Runs         []Run
-	Watches      []Item // watches that changed in the window
-	Goals        []Item // goals worked on in the window
-	Board        []Item // cards that reached Review or failed
-	Approvals    int    // questions waiting for the owner now
-	ToReview     int    // finished tasks not yet looked at
-	Cost         string // one line from the usage ledger; "" leaves it out
+	Watches      []Item   // watches that changed in the window
+	Goals        []Item   // goals worked on in the window
+	Board        []Item   // cards that reached Review or failed
+	Approvals    int      // questions waiting for the owner now
+	ToReview     int      // finished tasks not yet looked at
+	Cost         string   // one line from the usage ledger; "" leaves it out
+	Projects     []string // one line per project that did something or waits for the owner
 }
 
 // Digest is the written account.
@@ -174,6 +175,13 @@ func Build(in Input) Digest {
 	}
 	if ls, more := itemLines(in.Goals); len(ls) > 0 {
 		section("Goals", ls, more)
+	}
+	if n := len(in.Projects); n > 0 {
+		ls, more := in.Projects, 0
+		if n > maxListed {
+			ls, more = in.Projects[:maxListed], n-maxListed
+		}
+		section("Projects", ls, more)
 	}
 
 	// What it did, in numbers.

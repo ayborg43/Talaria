@@ -636,3 +636,21 @@ func TestRemoveTool(t *testing.T) {
 		t.Fatalf("list = %q", out)
 	}
 }
+
+func TestSwapReordersAColumn(t *testing.T) {
+	s := &Store{Path: filepath.Join(t.TempDir(), "sessions.db")}
+	a, _ := s.Add("web", 1, Card{Title: "a"})
+	b, _ := s.Add("web", 1, Card{Title: "b"})
+	if err := s.Swap("web", 1, a.ID, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	cards, _ := s.List("web", 1)
+	if cards[0].Title != "b" || cards[1].Title != "a" {
+		t.Fatalf("%s %s", cards[0].Title, cards[1].Title)
+	}
+	c, _ := s.Add("web", 1, Card{Title: "c"})
+	s.Move("web", 1, c.ID, Done)
+	if err := s.Swap("web", 1, a.ID, c.ID); err == nil {
+		t.Fatal("swapped across columns")
+	}
+}
