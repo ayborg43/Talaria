@@ -79,6 +79,24 @@ internal fun ProjectsTab(repo: Repo, onOpen: (String) -> Unit, onNew: () -> Unit
     val list = rememberPolled(8000, "projects") { repo.api.getJson<ProjectsDto>("/api/projects") }
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
+    var importNote by remember { mutableStateOf<String?>(null) }
+    var importError by remember { mutableStateOf<String?>(null) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                }
+                if (text.size > 8 shl 20) throw Exception("That file is too large to be a project export.")
+                val got = app.talaria.data.AppJson.decodeFromString(ProjectsDto.serializer(), repo.api.post("/api/projects/import", String(text)))
+                importError = null
+                importNote = (listOf("Imported, paused. Read its brief and staff instructions before you resume it: they steer its staff.") + got.notes).joinToString(" ")
+                list.refresh(); onOpen(got.project)
+            } catch (e: Exception) { importError = e.message }
+        }
+    }
     val d = list.value
     PullToRefreshBox(refreshing, onRefresh = { scope.launch { refreshing = true; list.refresh(); kotlinx.coroutines.delay(500); refreshing = false } }, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
@@ -98,6 +116,12 @@ internal fun ProjectsTab(repo: Repo, onOpen: (String) -> Unit, onNew: () -> Unit
                             Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    item {
+                        TextButton(onClick = { pick.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = open.size < d.max_projects) { Text("Import a project from a file…") }
+                        importNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp)) }
+                        importError?.let { ErrorNote(it) }
+                    }
+                    if (open.size > 1) item { Overview(open) }
                     item { SectionTitle("Your projects") { Pill("${open.size} of ${d.max_projects}") } }
                     if (open.isEmpty()) item { Text("No projects yet. Make one, or ask in the chat: “make a project for my shoe shop, \$5 a day”.", Modifier.padding(4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     items(open, key = { it.id }) { p -> ProjectRow(p) { onOpen(p.id) }; Gap(8.dp) }
@@ -113,6 +137,43 @@ internal fun ProjectsTab(repo: Repo, onOpen: (String) -> Unit, onNew: () -> Unit
     }
 }
 
+private fun waits(p: ProjectDto) = buildList {
+    if (p.needs_you > 0) add("${p.needs_you} to allow")
+    if (p.proposed > 0) add("${p.proposed} planned ${if (p.proposed == 1) "card" else "cards"}")
+    if (p.questions > 0) add("${p.questions} ${if (p.questions == 1) "question" else "questions"}")
+    if (p.waiting > 0) add("${p.waiting} to review")
+}
+
+/** Every open project at a glance: what it spends and what waits for you. */
+@Composable
+private fun Overview(open: List<ProjectDto>) {
+    val asks = open.sumOf { it.needs_you + it.proposed + it.questions }
+    SectionTitle("Overview") { Pill(if (asks > 0) "$asks waiting for you" else "nothing waiting", if (asks > 0) Tone.Brass else Tone.Neutral) }
+    Panel(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp)) {
+            open.forEach { p ->
+                val w = waits(p)
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(p.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(dollars(p.spent_today) + " / " + dollars(p.spend_per_day), style = MaterialTheme.typography.bodySmall,
+                        color = if (p.spent_today >= p.spend_per_day) MaterialTheme.extra.bad else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text((if (w.isEmpty()) "Nothing waiting" else w.joinToString(" · ")) + " · ${p.staff} staff · ${dollars(p.spent_month)} this month",
+                    style = MaterialTheme.typography.bodySmall, color = if (w.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                Gap(6.dp)
+            }
+            androidx.compose.material3.HorizontalDivider()
+            Gap(6.dp)
+            Text("All: ${dollars(open.sumOf { it.spent_today })} of ${dollars(open.sumOf { it.spend_per_day })} today · ${dollars(open.sumOf { it.spent_month })} this month · ${open.sumOf { it.staff }} staff",
+                style = MaterialTheme.typography.labelLarge)
+        }
+    }
+    Gap(4.dp)
+}
+
+/** The template a project was just made from, so its Team tab can propose the template's staff once. */
+internal object PendingTemplate { var project = ""; var template = "" }
+
 @Composable
 private fun ProjectRow(p: ProjectDto, onOpen: () -> Unit) {
     Panel(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).clickable(onClick = onOpen)) {
@@ -121,7 +182,7 @@ private fun ProjectRow(p: ProjectDto, onOpen: () -> Unit) {
                 Text(p.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     "${dollars(p.spent_today)} of ${dollars(p.spend_per_day)} today · ${p.cards} ${if (p.cards == 1) "card" else "cards"}" +
-                        (if (p.running_now > 0) " · ${p.running_now} running" else "") + (if (p.waiting > 0) " · ${p.waiting} to review" else ""),
+                        (if (p.running_now > 0) " · ${p.running_now} running" else "") + waits(p).joinToString("") { " · $it" },
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -142,6 +203,10 @@ fun ProjectFormScreen(repo: Repo, project: ProjectDto?, onDone: (String?) -> Uni
     var dayEnd by remember { mutableStateOf(project?.hours?.end ?: "17:00") }
     var weekends by remember { mutableStateOf(project?.hours?.weekends ?: true) }
     var autoPlan by remember { mutableStateOf(project?.auto_plan ?: false) }
+    var template by remember { mutableStateOf<TemplateDto?>(null) }
+    var templates by remember { mutableStateOf<List<TemplateDto>>(emptyList()) }
+    if (project == null) LaunchedEffect(Unit) { templates = runCatching { repo.api.getJson<ProjectsDto>("/api/projects").templates }.getOrDefault(emptyList()) }
+    val blanks = template?.let { t -> Regex("""\[[^\]]+]""").findAll(t.brief).map { it.value }.filter { brief.contains(it) }.toList() }.orEmpty()
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -153,6 +218,24 @@ fun ProjectFormScreen(repo: Repo, project: ProjectDto?, onDone: (String?) -> Uni
             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
         )
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            if (templates.isNotEmpty()) {
+                Text("Start from", style = MaterialTheme.typography.labelLarge)
+                Gap(8.dp)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = template == null, onClick = { if (template != null && brief == template?.brief) brief = ""; template = null }, label = { Text("Blank") })
+                    templates.forEach { t ->
+                        FilterChip(selected = template?.id == t.id, onClick = {
+                            if (brief.isBlank() || brief == template?.brief) brief = t.brief
+                            template = t
+                        }, label = { Text(t.name) })
+                    }
+                }
+                template?.let { t ->
+                    Text(t.about + " Staff to hire, which you can change first: " + t.staff.joinToString { "${it.name} (${it.role})" } + ". Fill in the parts of the brief in [square brackets].",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                }
+                Gap(12.dp)
+            }
             OutlinedTextField(name, { name = it.take(60) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium)
             Gap(12.dp)
             OutlinedTextField(
@@ -189,6 +272,7 @@ fun ProjectFormScreen(repo: Repo, project: ProjectDto?, onDone: (String?) -> Uni
                 androidx.compose.material3.Switch(autoPlan, { autoPlan = it })
             }
             error?.let { Gap(12.dp); ErrorNote(it) }
+            if (blanks.isNotEmpty()) Text("Fill in ${blanks.first()} in the brief: every task is given it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.extra.bad, modifier = Modifier.padding(top = 12.dp))
             Gap(20.dp)
             Button(
                 onClick = {
@@ -203,12 +287,13 @@ fun ProjectFormScreen(repo: Repo, project: ProjectDto?, onDone: (String?) -> Uni
                                 put("auto_plan", autoPlan)
                             }
                             val d = app.talaria.data.AppJson.decodeFromString(ProjectsDto.serializer(), repo.api.postJson("/api/projects", body))
+                            if (project == null && template != null) { PendingTemplate.project = d.project; PendingTemplate.template = template!!.id }
                             onDone(d.project)
                         } catch (e: Exception) { error = e.message }
                         busy = false
                     }
                 },
-                enabled = name.isNotBlank() && (limit ?: 0.0) > 0 && !busy, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                enabled = name.isNotBlank() && (limit ?: 0.0) > 0 && blanks.isEmpty() && !busy, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             ) { Text(if (project == null) "Make project" else "Save") }
             Gap(24.dp)
         }
@@ -234,11 +319,29 @@ fun ProjectScreen(
         try { repo.api.postJson("/api/projects", body); error = null; page.refresh(); then() } catch (e: Exception) { error = e.message }
     }
     fun status(s: String) = act(buildJsonObject { put("action", "update"); put("id", id); put("status", s) })
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // Export writes its brief, settings, staff, notes and journal to a file you choose, to move or share it.
+    val exporter = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                val bytes = repo.api.getBytes("/api/projects/" + java.net.URLEncoder.encode(id, "UTF-8") + "/export")
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } }
+                error = null
+                android.widget.Toast.makeText(ctx, "Exported. It leaves out the board and the project’s files.", android.widget.Toast.LENGTH_LONG).show()
+            } catch (e: Exception) { error = e.message }
+        }
+    }
     Column(modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text(p?.name ?: "Project", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Ti.Back, "Back") } },
-            actions = { if (p != null) TextButton(onClick = { onEdit(p) }) { Text("Edit") } },
+            actions = {
+                if (p != null) {
+                    TextButton(onClick = { exporter.launch("talaria-project-" + p.name.lowercase().map { if (it.isLetterOrDigit()) it else '-' }.joinToString("") + ".json") }) { Text("Export") }
+                    TextButton(onClick = { onEdit(p) }) { Text("Edit") }
+                }
+            },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
         )
         if (p == null) {
@@ -373,6 +476,17 @@ private fun TeamTab(repo: Repo, pg: ProjectPageDto, onChanged: () -> Unit) {
         busy = false
     }
     val room = pg.max_team - pg.team.size
+    fun fromTemplate(t: String) = scope.launch {
+        busy = true; error = null
+        try {
+            val d = app.talaria.data.AppJson.decodeFromString(ProposalDto.serializer(), post(buildJsonObject { put("action", "propose_staff"); put("id", id); put("template", t) }))
+            proposal = d.proposal; ticked = d.proposal.indices.toSet()
+        } catch (e: Exception) { error = e.message }
+        busy = false
+    }
+    LaunchedEffect(id) {
+        if (PendingTemplate.project == id) { val t = PendingTemplate.template; PendingTemplate.project = ""; fromTemplate(t) }
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
         item {
             Text(
@@ -425,6 +539,12 @@ private fun TeamTab(repo: Repo, pg: ProjectPageDto, onChanged: () -> Unit) {
                     },
                     enabled = !busy, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) { Text(if (busy) "Thinking about who it needs…" else if (pg.team.isEmpty()) "Employ the staff this needs" else "Propose more staff") }
+            }
+            if (room > 0 && pg.templates.isNotEmpty()) item {
+                Text("Or start from a template’s staff:", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pg.templates.forEach { t -> SecondaryButton(onClick = { fromTemplate(t.id) }, enabled = !busy, shape = MaterialTheme.shapes.medium) { Text(t.name) } }
+                }
             }
         } else {
             item {

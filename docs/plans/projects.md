@@ -228,11 +228,27 @@ runs exactly as recorded, expires.
   arguments, and warns when it was asked after reading outside content. Requests wait a week; settled ones are kept a
   month.
 
-## Phase 6 (later): Many startups
+## Phase 6: Many startups
 
 - Templates: "SaaS startup", "content business" and so on, as a starting brief plus roster, for a quick start.
 - Cross-project overview: every project's status, spend and waiting approvals on one screen.
 - Export a project (brief, team, notes, journal) to move it or share it.
+
+**Built (2026-12-11):**
+- **Templates:** SaaS startup, content business, online shop and services agency (`internal/project/templates.go`), each
+  a brief with blanks in [square brackets] and three or four staff weighted routine or demanding. Picking one on New
+  project fills the brief, which cannot be saved while a blank is left; once the project is made, the template's staff
+  wait as an ordinary proposal to change or hire (`propose_staff` with `template`, which asks no model). On Android the
+  Team tab also offers each template's staff.
+- **Overview:** with two or more open projects, the Projects list starts with a table: status, today's spending against
+  the limit, this month, staff and what is running, and what waits for you (calls to allow, planned cards, questions,
+  cards to review), with totals. Each project's row says the same.
+- **Export and import:** `GET /api/projects/<id>/export` downloads its brief, settings, staff (with their weight, model
+  and own notes), the project notes, the lead and the newest 1,000 journal lines, passed through the scrubber. It
+  leaves out the board, the files, spending and Needs you. `POST /api/projects/import` (8 MB at most) makes a new
+  project from it, **paused**, because its brief and instructions steer the staff; a repeated name gets "(2)", a model
+  this machine lacks is chosen again by weight, journal lines older than 90 days are dropped, and a roster that cannot
+  be hired makes nothing. The chat tools do not take templates or exports.
 
 ---
 

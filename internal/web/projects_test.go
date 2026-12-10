@@ -379,3 +379,76 @@ func TestAPlanCanBeChangedAndAStaffMemberHasItsOwnPage(t *testing.T) {
 		t.Fatal("drop wish")
 	}
 }
+
+func TestTemplatesOverviewAndExportImport(t *testing.T) {
+	r, _, _ := boardRig(t)
+	r.srv.Projects = &project.Store{Path: r.srv.Cards.Path}
+	r.srv.Staffing = &project.Staffing{Agents: r.srv.Agents,
+		Models: func() []project.Model {
+			return []project.Model{{Name: "cheap", Session: 0.01, Priced: true}, {Name: "strong", Session: 0.5, Priced: true}}
+		}}
+	resp, body := r.do("GET", "/api/projects", nil)
+	var list struct {
+		Templates []project.Template `json:"templates"`
+	}
+	json.Unmarshal(body, &list)
+	if resp.StatusCode != 200 || len(list.Templates) != len(project.Templates) {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	_, v := r.projects(map[string]any{"action": "add", "name": "Acme", "brief": "Sell shoes.", "spend_per_day": 3})
+	id := v.Project
+	var prop struct {
+		Proposal []project.Hire `json:"proposal"`
+		Error    string         `json:"error"`
+	}
+	_, body = r.do("POST", "/api/projects", map[string]any{"id": id, "action": "propose_staff", "template": "content"})
+	json.Unmarshal(body, &prop)
+	if len(prop.Proposal) != 3 || prop.Proposal[0].Profile != "strong" || prop.Proposal[1].Profile != "cheap" {
+		t.Fatalf("%s", body)
+	}
+	if resp, _ := r.do("POST", "/api/projects", map[string]any{"id": id, "action": "propose_staff", "template": "nope"}); resp.StatusCode != 404 {
+		t.Fatalf("an unknown template gave %d", resp.StatusCode)
+	}
+	if resp, body := r.do("POST", "/api/projects", map[string]any{"id": id, "action": "hire", "staff": prop.Proposal}); resp.StatusCode != 200 {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	team := r.srv.Agents.Team(id)
+	r.srv.Projects.Ask(project.Action{Project: id, Agent: team[0].ID, Who: team[0].Name, Tool: "shell", Args: `{"command":"rm x"}`})
+	r.srv.Projects.Log(id, team[1].ID, team[1].Name, project.EntryQuestion, "Which city first?")
+
+	resp, body = r.do("GET", "/api/projects", nil)
+	var ov struct {
+		Projects []struct {
+			ID        string `json:"id"`
+			Staff     int    `json:"staff"`
+			NeedsYou  int    `json:"needs_you"`
+			Questions int    `json:"questions"`
+		} `json:"projects"`
+	}
+	json.Unmarshal(body, &ov)
+	if len(ov.Projects) != 1 || ov.Projects[0].Staff != 3 || ov.Projects[0].NeedsYou != 1 || ov.Projects[0].Questions != 1 {
+		t.Fatalf("%s", body)
+	}
+
+	resp, body = r.do("GET", "/api/projects/"+id+"/export", nil)
+	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Disposition"), "talaria-project-acme-") {
+		t.Fatalf("%d %v", resp.StatusCode, resp.Header)
+	}
+	var e project.Export
+	if err := json.Unmarshal(body, &e); err != nil || e.Format != project.ExportFormat || len(e.Staff) != 3 || len(e.Journal) != 1 {
+		t.Fatalf("%v %s", err, body)
+	}
+	resp, body = r.do("POST", "/api/projects/import", e)
+	var imp struct {
+		Project string   `json:"project"`
+		Notes   []string `json:"notes"`
+	}
+	json.Unmarshal(body, &imp)
+	q, err := r.srv.Projects.Get(imp.Project)
+	if resp.StatusCode != 200 || err != nil || q.Status != project.Paused || q.Name != "Acme (2)" || len(r.srv.Agents.Team(q.ID)) != 3 {
+		t.Fatalf("%d %s %+v", resp.StatusCode, body, q)
+	}
+	if resp, _ := r.do("POST", "/api/projects/import", map[string]any{"format": "zip"}); resp.StatusCode != 400 {
+		t.Fatalf("a wrong file gave %d", resp.StatusCode)
+	}
+}

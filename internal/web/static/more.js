@@ -2789,7 +2789,7 @@ setInterval(() => {
 // ---------- projects ----------
 // A project is work kept apart (one startup, say): its own brief, board, folder and daily budget. The list is
 // #projects; one project is #projects/<id>, with its board drawn by the board code above.
-const PROJ = { on: false, list: [], max: 10, maxRunning: 3, maxBrief: 4000, maxSpend: 1000, page: null, draft: { name: '', brief: '', spend: '' }, proposal: null, proposing: '' };
+const PROJ = { on: false, list: [], max: 10, maxRunning: 3, maxBrief: 4000, maxSpend: 1000, page: null, draft: { name: '', brief: '', spend: '', template: '' }, proposal: null, proposing: '', templates: [] };
 const PROJ_STATUS = { active: 'Active', paused: 'Paused', archived: 'Archived' };
 function projTake(d) {
   PROJ.on = !!d.available; PROJ.list = d.projects || [];
@@ -2797,6 +2797,7 @@ function projTake(d) {
   if (d.max_running) PROJ.maxRunning = d.max_running;
   if (d.max_brief) PROJ.maxBrief = d.max_brief;
   if (d.max_spend_per_day) PROJ.maxSpend = d.max_spend_per_day;
+  if (d.templates) PROJ.templates = d.templates;
 }
 function money(n) { return '$' + (Number(n) || 0).toFixed(2); }
 // #projects/<project> is a project's page, #projects/<project>/<staff id> one staff member's.
@@ -2842,13 +2843,58 @@ function projectsList() {
   const out = [];
   const rows = (list) => h('div', { class: 'rows' }, list.map((p) => h('a', { class: 'row proj-row', href: '#projects/' + encodeURIComponent(p.id) },
     h('span', { class: 'grow' }, h('span', { class: 't', text: p.name }),
-      h('span', { class: 's', text: money(p.spent_today) + ' of ' + money(p.spend_per_day) + ' today · ' + p.cards + (p.cards === 1 ? ' card' : ' cards') + (p.running_now ? ' · ' + p.running_now + ' running' : '') + (p.waiting ? ' · ' + p.waiting + ' to review' : '') })),
+      h('span', { class: 's', text: money(p.spent_today) + ' of ' + money(p.spend_per_day) + ' today · ' + p.cards + (p.cards === 1 ? ' card' : ' cards') + (p.running_now ? ' · ' + p.running_now + ' running' : '') + projWaits(p).map((w) => ' · ' + w).join('') })),
     h('span', { class: 'pill ' + (p.status === 'active' ? 'ok' : 'quiet'), text: PROJ_STATUS[p.status] || p.status }))));
   out.push(h('div', { class: 'card' }, h('h2', null, 'Your projects', h('small', { text: open.length + ' of ' + PROJ.max })),
     open.length ? rows(open) : h('div', { class: 'empty', text: 'No projects yet. Make one here, or ask in the chat: “make a project for my shoe shop, $5 a day”.' })));
+  if (open.length > 1) out.unshift(overviewCard(open));
   if (open.length) out.push(newProjectCard(open.length)); else out.unshift(newProjectCard(open.length));
   if (shelved.length) out.push(h('div', { class: 'card' }, h('h2', null, 'Archived'), rows(shelved)));
   return out;
+}
+// projWaits is what a project has waiting for the person.
+function projWaits(p) {
+  const w = [];
+  if (p.needs_you) w.push(p.needs_you + ' to allow');
+  if (p.proposed) w.push(p.proposed + (p.proposed === 1 ? ' planned card' : ' planned cards'));
+  if (p.questions) w.push(p.questions + (p.questions === 1 ? ' question' : ' questions'));
+  if (p.waiting) w.push(p.waiting + ' to review');
+  return w;
+}
+// overviewCard is every open project on one screen: how it stands, what it spends and what waits for you.
+function overviewCard(open) {
+  const sum = (k) => open.reduce((n, p) => n + (Number(p[k]) || 0), 0);
+  const waits = projWaits;
+  const row = (p) => {
+    const w = waits(p), over = p.spent_today >= p.spend_per_day;
+    return h('a', { class: 'ov-row', href: '#projects/' + encodeURIComponent(p.id) },
+      h('span', { class: 'ov-name' }, h('span', { class: 't', text: p.name }), h('span', { class: 'pill ' + (p.status === 'active' ? 'ok' : 'quiet'), text: PROJ_STATUS[p.status] || p.status })),
+      h('span', { class: 'ov-cell' + (over ? ' warn' : ''), 'data-l': 'Today', text: money(p.spent_today) + ' / ' + money(p.spend_per_day) }),
+      h('span', { class: 'ov-cell', 'data-l': 'Month', text: money(p.spent_month) }),
+      h('span', { class: 'ov-cell', 'data-l': 'Staff', text: p.staff + (p.running_now ? ' · ' + p.running_now + ' running' : '') }),
+      h('span', { class: 'ov-cell ov-waits' + (w.length ? ' on' : ''), text: w.length ? w.join(' · ') : 'Nothing waiting' }));
+  };
+  const asks = sum('needs_you') + sum('proposed') + sum('questions');
+  return h('div', { class: 'card' }, h('h2', null, 'Overview', h('small', { text: asks ? asks + ' waiting for you' : 'nothing waiting for you' })),
+    h('div', { class: 'ov' },
+      h('div', { class: 'ov-row ov-headrow' }, h('span', { class: 'ov-name', text: 'Project' }), h('span', { class: 'ov-cell', text: 'Today' }),
+        h('span', { class: 'ov-cell', text: 'This month' }), h('span', { class: 'ov-cell', text: 'Staff' }), h('span', { class: 'ov-cell ov-waits', text: 'Waiting for you' })),
+      open.map(row),
+      h('div', { class: 'ov-row ov-total' }, h('span', { class: 'ov-name', text: 'All' }), h('span', { class: 'ov-cell', 'data-l': 'Today', text: money(sum('spent_today')) + ' / ' + money(sum('spend_per_day')) }),
+        h('span', { class: 'ov-cell', 'data-l': 'Month', text: money(sum('spent_month')) }), h('span', { class: 'ov-cell', 'data-l': 'Staff', text: String(sum('staff')) }), h('span', { class: 'ov-cell ov-waits' }))));
+}
+// templateBlanks are the parts of a template's brief still to fill in.
+function templateBlanks(t, brief) { return t ? (t.brief.match(/\[[^\]]+\]/g) || []).filter((b) => brief.includes(b)) : []; }
+async function importProject(file) {
+  if (!file) return;
+  let e;
+  try { e = JSON.parse(await file.text()); } catch { toast('That file is not a project export.'); return; }
+  try {
+    const d = await api('/api/projects/import', { method: 'POST', body: e });
+    projTake(d);
+    toast(['Imported, paused. Read its brief and staff instructions before you resume it: they steer its staff.', ...(d.notes || [])].join(' '));
+    location.hash = '#projects/' + encodeURIComponent(d.project);
+  } catch (err) { failed(err); }
 }
 function newProjectCard(open) {
   const name = h('input', { type: 'text', maxlength: '60', placeholder: 'Name, e.g. Acme Shoes', autocomplete: 'off', 'aria-label': 'Project name' });
@@ -2858,21 +2904,51 @@ function newProjectCard(open) {
   name.addEventListener('input', () => { PROJ.draft.name = name.value; });
   brief.addEventListener('input', () => { PROJ.draft.brief = brief.value; });
   spend.addEventListener('input', () => { PROJ.draft.spend = spend.value; });
+  const tmplOf = (id) => PROJ.templates.find((t) => t.id === id);
+  const tmpl = h('select', { class: 'rule-select', 'aria-label': 'Start from' }, h('option', { value: '', text: 'A blank project' }),
+    PROJ.templates.map((t) => h('option', { value: t.id, text: t.name })));
+  tmpl.value = PROJ.draft.template;
+  const about = h('div', { class: 'field-note' });
+  const showAbout = () => {
+    const t = tmplOf(tmpl.value);
+    about.textContent = t ? t.about + ' Staff to hire, which you can change first: ' + t.staff.map((x) => x.name + ' (' + x.role + ')').join(', ') + '. Fill in the parts of the brief in [square brackets].' : '';
+    about.hidden = !t;
+  };
+  tmpl.addEventListener('change', () => {
+    const was = tmplOf(PROJ.draft.template), t = tmplOf(tmpl.value);
+    if (!brief.value.trim() || (was && brief.value === was.brief)) { brief.value = t ? t.brief : ''; PROJ.draft.brief = brief.value; }
+    PROJ.draft.template = tmpl.value; showAbout();
+  });
+  showAbout();
   const make = async () => {
     if (!name.value.trim()) { toast('Give the project a name.'); name.focus(); return; }
     const limit = parseFloat(spend.value);
     if (!(limit > 0)) { toast('Set a daily limit: its work runs while nobody watches.'); spend.focus(); return; }
+    const t = tmplOf(tmpl.value), blanks = templateBlanks(t, brief.value);
+    if (blanks.length) { toast('Fill in ' + blanks[0] + ' in the brief: every task is given it.'); brief.focus(); return; }
     const d = await projectAct({ action: 'add', name: name.value, brief: brief.value, spend_per_day: limit }, 'Project made.');
-    if (d) { PROJ.draft = { name: '', brief: '', spend: '' }; location.hash = '#projects/' + encodeURIComponent(d.project); }
+    if (!d) return;
+    PROJ.draft = { name: '', brief: '', spend: '', template: '' };
+    if (t) { // the template's staff, as a proposal to change or hire
+      try {
+        const p = await api('/api/projects', { method: 'POST', body: { id: d.project, action: 'propose_staff', template: t.id } });
+        PROJ.proposal = { project: d.project, items: (p.proposal || []).map((x) => ({ ...x, on: true })) };
+      } catch (e) { failed(e); }
+    }
+    location.hash = '#projects/' + encodeURIComponent(d.project);
   };
   const full = open >= PROJ.max;
-  if (full) for (const el of [name, spend, brief]) el.disabled = true;
+  if (full) for (const el of [name, spend, brief, tmpl]) el.disabled = true;
+  const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
+  file.addEventListener('change', () => { importProject(file.files[0]); file.value = ''; });
   return h('div', { class: 'card' }, h('h2', null, 'New project'),
+    PROJ.templates.length ? h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Start from' }), tmpl, about) : null,
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Name' }), name),
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Daily spending limit ($)' }), spend),
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Brief' }), brief),
     full ? h('div', { class: 'field-note', text: 'You have ' + PROJ.max + ' open projects, the most there can be. Archive one to make another.' }) : null,
-    h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Make project', disabled: full, onclick: make })));
+    h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Make project', disabled: full, onclick: make }),
+      h('button', { class: 'btn', type: 'button', text: 'Import from a file…', disabled: full, title: 'A project exported from Talaria: its brief, staff, notes and journal', onclick: () => file.click() }), file));
 }
 function projectPage() {
   const back = h('a', { class: 'btn small', href: '#projects', text: '‹ All projects' });
@@ -2883,6 +2959,7 @@ function projectPage() {
   const acts = [];
   if (p.status === 'active') acts.push(h('button', { class: 'btn', type: 'button', text: 'Pause', onclick: () => act({ action: 'update', status: 'paused' }, 'Paused: nothing new starts; what is running finishes.') }));
   if (p.status === 'paused') acts.push(h('button', { class: 'btn primary', type: 'button', text: 'Resume', onclick: () => act({ action: 'update', status: 'active' }, 'Resumed.') }));
+  acts.push(h('a', { class: 'btn', href: '/api/projects/' + encodeURIComponent(p.id) + '/export', download: '', title: 'Its brief, settings, staff, notes and journal, to move or share it. Not its board or files.', text: 'Export' }));
   if (p.status !== 'archived') acts.push(h('button', { class: 'btn', type: 'button', text: 'Archive', onclick: () => act({ action: 'update', status: 'archived' }, 'Archived.') }));
   else {
     acts.push(h('button', { class: 'btn primary', type: 'button', text: 'Restore', onclick: () => act({ action: 'update', status: 'paused' }, 'Restored, paused. Resume it when you are ready.') }));

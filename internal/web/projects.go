@@ -25,6 +25,11 @@ type projectView struct {
 	Running    int     `json:"running_now"`
 	Waiting    int     `json:"waiting"` // in Review, for the person to look at
 	SpentMonth float64 `json:"spent_month"`
+	// What waits for the person, for the overview across projects.
+	Proposed  int `json:"proposed"`  // planned cards waiting for approval
+	NeedsYou  int `json:"needs_you"` // calls waiting for an OK
+	Questions int `json:"questions"` // staff questions not answered
+	Staff     int `json:"staff"`     // how many staff it has
 }
 
 func (s *Server) projectsOn() bool { return s.Projects != nil && s.Cards != nil }
@@ -44,7 +49,23 @@ func (s *Server) viewOf(p project.Project) projectView {
 			case kanban.Review:
 				v.Waiting++
 			}
+			if c.Proposed {
+				v.Proposed++
+			}
 		}
+	}
+	if acts, err := s.Projects.Actions(p.ID); err == nil {
+		for _, a := range acts {
+			if a.Status == project.ActionPending {
+				v.NeedsYou++
+			}
+		}
+	}
+	if qs, err := s.Projects.Questions(p.ID); err == nil {
+		v.Questions = len(qs)
+	}
+	if s.Agents != nil {
+		v.Staff = len(s.Agents.Team(p.ID))
 	}
 	return v
 }
@@ -59,7 +80,7 @@ func (s *Server) projectsState() (map[string]any, error) {
 		views = append(views, s.viewOf(p))
 	}
 	return map[string]any{"available": true, "projects": views, "max_projects": project.MaxProjects, "max_running": project.MaxRunning,
-		"max_brief": project.MaxBriefRunes, "max_spend_per_day": project.MaxSpendPerDay}, nil
+		"max_brief": project.MaxBriefRunes, "max_spend_per_day": project.MaxSpendPerDay, "templates": project.Templates}, nil
 }
 
 // projectsGet lists the projects.
@@ -97,7 +118,7 @@ func (s *Server) projectGet(w http.ResponseWriter, r *http.Request) {
 			feed[i].Text = s.Scrub(feed[i].Text)
 		}
 	}
-	out := map[string]any{"project": s.viewOf(p), "feed": feed, "folder": p.Folder()}
+	out := map[string]any{"project": s.viewOf(p), "feed": feed, "folder": p.Folder(), "templates": project.Templates}
 	for k, v := range s.teamState(p) {
 		out[k] = v
 	}
@@ -289,6 +310,7 @@ func (s *Server) teamPost(w http.ResponseWriter, r *http.Request, p project.Proj
 		Dir      string         `json:"dir"` // up or down
 		Wish     int64          `json:"wish"`
 		Action   int64          `json:"action_id"`
+		Template string         `json:"template"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		fail(w, http.StatusBadRequest, "that could not be read")
@@ -307,7 +329,29 @@ func (s *Server) teamPost(w http.ResponseWriter, r *http.Request, p project.Proj
 	case "propose_staff":
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 		defer cancel()
-		staff, err := s.Staffing.Propose(ctx, p)
+		var staff []persona.Agent
+		var err error
+		if in.Template != "" { // a template's staff, given models, with nobody asked
+			t, ok := project.TemplateOf(in.Template)
+			if !ok {
+				fail(w, http.StatusNotFound, "there is no template called "+in.Template)
+				return
+			}
+			team := s.Agents.Team(p.ID)
+			hires := slices.DeleteFunc(slices.Clone(t.Staff), func(h project.Hire) bool {
+				return slices.ContainsFunc(team, func(a persona.Agent) bool { return strings.EqualFold(a.Name, h.Name) })
+			})
+			if room := persona.MaxTeam - len(team); len(hires) > room {
+				hires = hires[:max(room, 0)]
+			}
+			if len(hires) == 0 {
+				fail(w, http.StatusConflict, "the project has no room for more staff, or has them already")
+				return
+			}
+			staff, err = s.Staffing.Roster(p, team, hires)
+		} else {
+			staff, err = s.Staffing.Propose(ctx, p)
+		}
 		if err != nil {
 			fail(w, http.StatusBadGateway, err.Error())
 			return
@@ -701,4 +745,69 @@ func (s *Server) deleteProject(id string) error {
 		}
 	}
 	return s.Projects.Delete(p.ID)
+}
+
+// projectExport downloads a project's brief, settings, staff, notes and journal as a file to move or share it.
+// What its staff wrote passes through the scrubber, as it does on the page.
+func (s *Server) projectExport(w http.ResponseWriter, r *http.Request) {
+	if !s.projectsOn() || s.Staffing == nil || s.Agents == nil {
+		fail(w, http.StatusNotFound, "projects are not set up here")
+		return
+	}
+	p, err := s.Projects.Get(r.PathValue("id"))
+	if err != nil {
+		fail(w, http.StatusNotFound, err.Error())
+		return
+	}
+	e, err := s.Staffing.Export(s.Projects, p)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "the project could not be written out")
+		return
+	}
+	if s.Scrub != nil {
+		e.Notes = s.Scrub(e.Notes)
+		for i := range e.Staff {
+			e.Staff[i].Notes = s.Scrub(e.Staff[i].Notes)
+		}
+		for i := range e.Journal {
+			e.Journal[i].Text = s.Scrub(e.Journal[i].Text)
+		}
+	}
+	name := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '-'
+	}, strings.ToLower(p.Name))
+	w.Header().Set("Content-Disposition", `attachment; filename="talaria-project-`+name+`-`+time.Now().Format("20060102")+`.json"`)
+	writeJSON(w, http.StatusOK, e)
+}
+
+// projectImport makes a project from an exported file. It starts paused: its brief and staff instructions came from
+// a file and steer its staff, so the person reads them before resuming it.
+func (s *Server) projectImport(w http.ResponseWriter, r *http.Request) {
+	if !s.projectsOn() || s.Staffing == nil || s.Agents == nil {
+		fail(w, http.StatusNotImplemented, "projects are not set up here")
+		return
+	}
+	var e project.Export
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, project.MaxImportBytes)).Decode(&e); err != nil {
+		fail(w, http.StatusBadRequest, "that file could not be read as a project export")
+		return
+	}
+	p, notes, err := s.Staffing.Import(s.Projects, e)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	st, err := s.projectsState()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "the projects could not be read")
+		return
+	}
+	if notes == nil {
+		notes = []string{}
+	}
+	st["project"], st["notes"] = p.ID, notes
+	writeJSON(w, http.StatusOK, st)
 }
