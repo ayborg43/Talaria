@@ -285,7 +285,7 @@ func words(s string) map[string]bool {
 // Add appends a dated note; an exact duplicate is a no-op.
 func (n *Notes) Add(t Target, text, source string) error { return n.add(t, text, source, handWritten) }
 
-func (n *Notes) add(t Target, text, source string, ev evidence) error {
+func (n *Notes) add(t Target, text, source string, ev evidence, drop ...string) error {
 	if err := checkTarget(t); err != nil {
 		return err
 	}
@@ -297,6 +297,25 @@ func (n *Notes) add(t Target, text, source string, ev evidence) error {
 	entries, err := n.load(t)
 	if err != nil {
 		return err
+	}
+	kept, dropped, err := without(entries, drop, -1)
+	if err != nil {
+		return err
+	}
+	if len(dropped) > 0 { // making room: the new note goes in with the stale ones out, in one write
+		for _, e := range kept {
+			if strings.EqualFold(e.Text, text) {
+				return errors.New("that note is already stored: leave drop out")
+			}
+		}
+		if err := n.save(t, append(kept, Entry{Date: today(), Source: source, Text: text, Unconfirmed: ev.unconfirmed()})); err != nil {
+			return err
+		}
+		for _, d := range dropped {
+			n.record(t, "remove", d, "", source, "")
+		}
+		n.record(t, "add", "", text, source, ev.shown())
+		return nil
 	}
 	for i, e := range entries {
 		if strings.EqualFold(e.Text, text) {
@@ -313,6 +332,35 @@ func (n *Notes) add(t Target, text, source string, ev evidence) error {
 	}
 	n.record(t, "add", "", text, source, ev.shown())
 	return nil
+}
+
+// without is entries less the one each drop snippet picks out, and the texts taken out. keep is an index that must
+// not be dropped (the entry being rewritten), or -1.
+func without(entries []Entry, drop []string, keep int) ([]Entry, []string, error) {
+	if len(drop) == 0 {
+		return entries, nil, nil
+	}
+	gone := map[int]bool{}
+	for _, d := range drop {
+		i, err := find(entries, d)
+		if err != nil {
+			return nil, nil, fmt.Errorf("drop: %w", err)
+		}
+		if i == keep {
+			return nil, nil, fmt.Errorf("drop: %q is the note being changed", d)
+		}
+		gone[i] = true
+	}
+	var kept []Entry
+	var texts []string
+	for i, e := range entries {
+		if gone[i] {
+			texts = append(texts, e.Text)
+		} else {
+			kept = append(kept, e)
+		}
+	}
+	return kept, texts, nil
 }
 
 // find returns the index of the single entry whose text contains substr.
@@ -347,7 +395,7 @@ func (n *Notes) Supersede(t Target, old, text, source string) error {
 	return n.rewrite(t, old, text, source, "supersede", handWritten)
 }
 
-func (n *Notes) rewrite(t Target, old, text, source, action string, ev evidence) error {
+func (n *Notes) rewrite(t Target, old, text, source, action string, ev evidence, drop ...string) error {
 	if err := checkTarget(t); err != nil {
 		return err
 	}
@@ -366,8 +414,15 @@ func (n *Notes) rewrite(t Target, old, text, source, action string, ev evidence)
 	}
 	before := entries[i].Text
 	entries[i] = Entry{Date: today(), Source: source, Text: text, Unconfirmed: ev.unconfirmed()}
-	if err := n.save(t, entries); err != nil {
+	kept, dropped, err := without(entries, drop, i)
+	if err != nil {
 		return err
+	}
+	if err := n.save(t, kept); err != nil {
+		return err
+	}
+	for _, d := range dropped {
+		n.record(t, "remove", d, "", source, "")
 	}
 	n.record(t, action, before, text, source, ev.shown())
 	return nil

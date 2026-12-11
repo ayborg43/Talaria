@@ -122,14 +122,42 @@ func (rt *Runtime) baseTools(o AgentOptions, sessions *memory.Sessions, sessionI
 				return names
 			}
 		}
-		kanban.RegisterTools(tools, kanban.Binding{
+		binding := kanban.Binding{
 			Store: rt.cfg.Cards, Gateway: gw, ChatID: chat, Agents: agents,
 			Kick: func() { rt.kanban.Sweep(gw, ctl) },
 			Stop: func(job string) bool { return ctl != nil && ctl.Cancel(gw, chat, job) },
 			// Work that came from a card, or any other job, only reads the board: it cannot start more work. Nor can a
 			// chat without a scheduler (the command line): nothing there would ever start a card.
 			Create: !o.NoCron && ctl != nil,
-		})
+		}
+		if _, inProject := rt.cfg.Projects.ByChat(gw, chat); !inProject && rt.cfg.Projects != nil && rt.agents != nil {
+			// The person's own chat can put cards on a project's board, for its staff.
+			binding.ProjectNames = func() []string {
+				ps, _ := rt.cfg.Projects.List()
+				var names []string
+				for _, p := range ps {
+					names = append(names, p.Name)
+				}
+				return names
+			}
+			binding.Projects = func(name string) (kanban.Board, error) {
+				p, err := project.Find(rt.cfg.Projects, name)
+				if err != nil {
+					return kanban.Board{}, err
+				}
+				var staff []string
+				for _, a := range rt.agents.Team(p.ID) {
+					staff = append(staff, a.Name)
+				}
+				t := kanban.Board{Gateway: project.Gateway, ChatID: p.ChatID, Name: p.Name, Agents: staff}
+				if gw == project.Gateway && ctl != nil { // the same scheduler runs it; otherwise its next look starts it
+					t.Kick = func() { rt.kanban.Sweep(gw, ctl) }
+					t.Stop = func(job string) bool { return ctl.Cancel(gw, p.ChatID, job) }
+				}
+				return t, nil
+			}
+		}
+		kanban.RegisterTools(tools, binding)
 	}
 	if o.ChatID != 0 && rt.cfg.Projects != nil {
 		// Only a person's own chat may make one: work started from a project's board, or any job, only reads them.

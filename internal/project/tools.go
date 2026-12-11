@@ -147,8 +147,8 @@ func checkTemplateBrief(t Template, ok bool, brief string) error {
 	return nil
 }
 
-// find is a project by ID or, failing that, by name.
-func find(s *Store, ref string) (Project, error) {
+// Find is a project by ID or, failing that, by name.
+func Find(s *Store, ref string) (Project, error) {
 	ref = strings.TrimSpace(ref)
 	if p, err := s.Get(ref); err == nil {
 		return p, nil
@@ -182,7 +182,7 @@ func registerTeam(r *tool.Registry, s *Store, st *Staffing, create bool) {
 			if err := json.Unmarshal(raw, &a); err != nil {
 				return "", err
 			}
-			p, err := find(s, a.Project)
+			p, err := Find(s, a.Project)
 			if err != nil {
 				return "", err
 			}
@@ -205,7 +205,7 @@ func registerTeam(r *tool.Registry, s *Store, st *Staffing, create bool) {
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return Project{}, nil, err
 		}
-		p, err := find(s, a.Project)
+		p, err := Find(s, a.Project)
 		if err != nil {
 			return Project{}, nil, err
 		}

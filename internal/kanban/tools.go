@@ -25,6 +25,85 @@ type Binding struct {
 	// Create offers the tools that change the board. A background task or a scheduled job only reads it: work that
 	// is itself started from a card must not be able to start more.
 	Create bool
+	// Projects finds a project's board by the project's name or id, so the person's own chat can put cards there for
+	// the project's staff, who are not saved agents and so cannot do cards on this board. Nil offers none.
+	Projects func(name string) (Board, error)
+	// ProjectNames lists the projects Projects can find, for the tools' help.
+	ProjectNames func() []string
+
+	project string // the project whose board this is, when retargeted by on
+}
+
+// Board is a project's board, as Binding.Projects finds it.
+type Board struct {
+	Gateway string
+	ChatID  int64
+	Name    string
+	Agents  []string // the project's staff
+	Kick    func()
+	Stop    func(job string) bool
+}
+
+// on is the binding a call works on: this chat's board, or the project's board the call names.
+func (b Binding) on(raw json.RawMessage) (Binding, error) {
+	var a struct{ Project string }
+	json.Unmarshal(raw, &a)
+	name := strings.TrimSpace(a.Project)
+	if name == "" {
+		return b, nil
+	}
+	if b.Projects == nil {
+		return b, errors.New("a project's board cannot be reached from here: leave project out")
+	}
+	t, err := b.Projects(name)
+	if err != nil {
+		return b, err
+	}
+	staff := t.Agents
+	return Binding{Store: b.Store, Gateway: t.Gateway, ChatID: t.ChatID, Agents: func() []string { return staff },
+		Kick: t.Kick, Stop: t.Stop, Create: b.Create, project: t.Name}, nil
+}
+
+// validAgent is ValidAgent, saying which board the names come from.
+func (b Binding) validAgent(name string, saved []string) error {
+	if b.project != "" {
+		if strings.TrimSpace(name) == "" || strings.EqualFold(strings.TrimSpace(name), Main) {
+			return nil
+		}
+		for _, s := range saved {
+			if strings.EqualFold(s, strings.TrimSpace(name)) {
+				return nil
+			}
+		}
+		if len(saved) == 0 {
+			return fmt.Errorf("project %q has no staff yet, so use %q for Talaria itself", b.project, Main)
+		}
+		return fmt.Errorf("project %q has no staff member called %q: choose one of %s, or %q for Talaria itself", b.project, name, strings.Join(saved, ", "), Main)
+	}
+	err := ValidAgent(name, saved)
+	if err != nil && b.Projects != nil && b.ProjectNames != nil && len(b.ProjectNames()) > 0 {
+		return fmt.Errorf("%w. If %q is on a project's staff, give project too, to put the card on that project's board", err, strings.TrimSpace(name))
+	}
+	return err
+}
+
+// where says, for an approval, which board a call works on.
+func (b Binding) where() string {
+	if b.project == "" {
+		return ""
+	}
+	return fmt.Sprintf(" of project %q", b.project)
+}
+
+// runOn wraps a tool's parts so each works on the board its call names.
+func (b Binding) runOn(f func(Binding, context.Context, json.RawMessage) (string, error)) func(context.Context, json.RawMessage) (string, error) {
+	return func(ctx context.Context, raw json.RawMessage) (string, error) {
+		t, err := b.on(raw)
+		if err != nil {
+			return "", err
+		}
+		return f(t, ctx, raw)
+	}
 }
 
 func (b Binding) agents() []string {
@@ -67,12 +146,25 @@ func CanonicalAgent(name string, saved []string) string {
 
 // RegisterTools adds the board's tools for one chat.
 func RegisterTools(r *tool.Registry, b Binding) {
+	// The person's own chat may work on a project's board too, where the project's staff do the cards.
+	projectProp, projectNote := "", ""
+	if b.Projects != nil {
+		help := "a project's name or id: work on that project's board, where its staff (not saved agents) do the cards. Left out, this chat's own board"
+		if b.ProjectNames != nil {
+			if names := b.ProjectNames(); len(names) > 0 {
+				help += ". Projects: " + strings.Join(names, ", ")
+			}
+		}
+		h, _ := json.Marshal(help)
+		projectProp = `,"project":{"type":"string","description":` + string(h) + `}`
+		projectNote = " To give a card to a project's staff member, name the project: each project has its own board."
+	}
 	r.Register(tool.Tool{
 		Name:        "kanban_list",
 		Description: "Show the user's board: cards in Backlog, Ready, Running, Review and Done, each with its id, agent, the cards it runs after and, for a finished one, what it reported. Use it before adding a card, so the same job is not put on twice.",
-		Schema:      json.RawMessage(`{"type":"object","properties":{"column":{"type":"string","enum":["backlog","ready","running","review","done"],"description":"only this column"}}}`),
+		Schema:      json.RawMessage(`{"type":"object","properties":{"column":{"type":"string","enum":["backlog","ready","running","review","done"],"description":"only this column"}` + projectProp + `}}`),
 		Parallel:    true,
-		Run:         b.list,
+		Run:         b.runOn(Binding.list),
 	})
 	if !b.Create {
 		return
@@ -90,14 +182,14 @@ func RegisterTools(r *tool.Registry, b Binding) {
 			"The card has no memory of this conversation, so write the title and body so that whoever does it can do it alone. " +
 			"allow_risky lets that task use tools that normally ask first (a task cannot ask anyone), so set it only when the work truly needs them. " +
 			"To pass work from one agent to the next, give after: the ids of cards that must finish first. The card then waits in Ready until they have, and its task is handed what they reported; if one of them fails, this one does not start. " +
-			"Moving the last card of such a chain to Ready also moves the Backlog cards it runs after, so one move starts the chain.",
+			"Moving the last card of such a chain to Ready also moves the Backlog cards it runs after, so one move starts the chain." + projectNote,
 		Schema: json.RawMessage(`{"type":"object","properties":{
 			"title":{"type":"string","description":"a short name, at most 120 characters"},
 			"body":{"type":"string","description":"the detail: complete and self-contained"},
 			"column":{"type":"string","enum":["backlog","ready"]},
 			"agent":{"type":"string","description":` + string(helpJSON) + `},
 			"allow_risky":{"type":"boolean"},
-			"after":{"type":"array","items":{"type":"string"},"maxItems":5,"description":"ids of cards on this board that must finish first; their reports are handed to this card's task"}},
+			"after":{"type":"array","items":{"type":"string"},"maxItems":5,"description":"ids of cards on this board that must finish first; their reports are handed to this card's task"}` + projectProp + `},
 			"required":["title"]}`),
 		NeedsApprovalFor: func(raw json.RawMessage) bool {
 			var a struct {
@@ -113,16 +205,17 @@ func RegisterTools(r *tool.Registry, b Binding) {
 				After                []string
 			}
 			json.Unmarshal(raw, &a)
+			t, _ := b.on(raw)
 			if strings.EqualFold(a.Column, Ready) {
-				d := fmt.Sprintf("put %q on the board as Ready, so it starts as a task (agent: %s)", a.Title, orNobody(a.Agent))
+				d := fmt.Sprintf("put %q on the board%s as Ready, so it starts as a task (agent: %s)", a.Title, t.where(), orNobody(a.Agent))
 				if len(a.After) > 0 {
-					d += b.afterNote(a.After)
+					d += t.afterNote(a.After)
 				}
 				return d
 			}
-			return fmt.Sprintf("put %q on the board", a.Title)
+			return fmt.Sprintf("put %q on the board%s", a.Title, t.where())
 		},
-		Run: b.add,
+		Run: b.runOn(Binding.add),
 	})
 	r.Register(tool.Tool{
 		Name: "kanban_move",
@@ -132,7 +225,7 @@ func RegisterTools(r *tool.Registry, b Binding) {
 			"id":{"type":"string"},
 			"column":{"type":"string","enum":["backlog","ready","review","done"]},
 			"agent":{"type":"string","description":` + string(moveHelpJSON) + `},
-			"allow_risky":{"type":"boolean","description":"only when moving to ready"}},
+			"allow_risky":{"type":"boolean","description":"only when moving to ready"}` + projectProp + `},
 			"required":["id","column"]}`),
 		NeedsApprovalFor: func(raw json.RawMessage) bool {
 			var a struct {
@@ -143,15 +236,17 @@ func RegisterTools(r *tool.Registry, b Binding) {
 			if strings.EqualFold(a.Column, Ready) || a.AllowRisky {
 				return true
 			}
-			c, err := b.Store.Get(b.Gateway, b.ChatID, a.ID)
+			t, _ := b.on(raw)
+			c, err := t.Store.Get(t.Gateway, t.ChatID, a.ID)
 			return err == nil && c.Column == Running // stopping work asks, as task_cancel does
 		},
 		Describe: func(raw json.RawMessage) string {
 			var a struct{ ID, Column, Agent string }
 			json.Unmarshal(raw, &a)
+			b, _ := b.on(raw)
 			title := a.ID
 			if c, err := b.Store.Get(b.Gateway, b.ChatID, a.ID); err == nil {
-				title = fmt.Sprintf("%q", c.Title)
+				title = fmt.Sprintf("%q", c.Title) + b.where()
 				if c.Column == Running {
 					return "stop " + title + ", which is running"
 				}
@@ -170,15 +265,15 @@ func RegisterTools(r *tool.Registry, b Binding) {
 			}
 			return fmt.Sprintf("move %s to %s", title, a.Column)
 		},
-		Run: b.move,
+		Run: b.runOn(Binding.move),
 	})
 	r.Register(tool.Tool{
 		Name:          "kanban_remove",
 		Description:   "Take a card off the board for good. A running card cannot be removed: stop it first.",
-		Schema:        json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`),
+		Schema:        json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}` + projectProp + `},"required":["id"]}`),
 		NeedsApproval: true,
 		Risk:          tool.RiskDeletes,
-		Run:           b.remove,
+		Run:           b.runOn(Binding.remove),
 	})
 }
 
@@ -315,7 +410,7 @@ func (b Binding) add(_ context.Context, raw json.RawMessage) (string, error) {
 		return "", errors.New("a new card goes to backlog or ready")
 	}
 	saved := b.agents()
-	if err := ValidAgent(a.Agent, saved); err != nil {
+	if err := b.validAgent(a.Agent, saved); err != nil {
 		return "", err
 	}
 	c, err := b.Store.Add(b.Gateway, b.ChatID, Card{Title: a.Title, Body: a.Body, Column: col, Agent: CanonicalAgent(a.Agent, saved), AllowRisky: a.AllowRisky, After: a.After})
@@ -326,7 +421,7 @@ func (b Binding) add(_ context.Context, raw json.RawMessage) (string, error) {
 		b.kick()
 		return startedNote(b.Store, b, c), nil
 	}
-	return "added card " + c.ID + " to the backlog", nil
+	return "added card " + c.ID + " to the backlog" + b.where(), nil
 }
 
 func startedNote(s *Store, b Binding, c Card) string {
@@ -373,7 +468,7 @@ func (b Binding) move(_ context.Context, raw json.RawMessage) (string, error) {
 	}
 	if col == Ready {
 		saved := b.agents()
-		if err := ValidAgent(a.Agent, saved); err != nil {
+		if err := b.validAgent(a.Agent, saved); err != nil {
 			return "", err
 		}
 		if a.Agent != "" || a.AllowRisky {
