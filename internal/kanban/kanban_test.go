@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"talaria/internal/cron"
 	"talaria/internal/tool"
@@ -652,5 +653,25 @@ func TestSwapReordersAColumn(t *testing.T) {
 	s.Move("web", 1, c.ID, Done)
 	if err := s.Swap("web", 1, a.ID, c.ID); err == nil {
 		t.Fatal("swapped across columns")
+	}
+}
+
+// A card as long as a card may be starts: the kept task carries a shortened copy, and the whole card is read when the
+// task starts. Such a card used to fail, as its text in bytes passed what the scheduler keeps.
+func TestALongCardStartsAndItsTaskReadsItWhole(t *testing.T) {
+	r := newRig(t, "Researcher")
+	body := strings.Repeat("é", MaxBodyRunes-1) + "Z" // 4000 characters, about 8000 bytes
+	c := mustAdd(t, r.cards, Card{Title: "Translate this", Body: body, Column: Ready, Agent: "Researcher"})
+	r.d.Sweep("web", r.ctl)
+	jobs := r.taskJobs(t)
+	if len(jobs) != 1 {
+		t.Fatalf("%d tasks started, want 1", len(jobs))
+	}
+	if len(jobs[0].Prompt) > storedPromptMax || !strings.Contains(jobs[0].Prompt, "Translate this") || !utf8.ValidString(jobs[0].Prompt) {
+		t.Fatalf("the kept prompt: %d bytes", len(jobs[0].Prompt))
+	}
+	whole, ok := r.cards.TaskPrompt(c.ID)
+	if !ok || !strings.Contains(whole, body) {
+		t.Fatal("the whole card is read when the task starts")
 	}
 }

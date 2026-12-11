@@ -317,6 +317,9 @@ func (rt *Runtime) Close() {
 
 // AgentOptions customizes one conversation.
 type AgentOptions struct {
+	// Card is the board card this agent is doing, for a card's task on the person's own board: it may hand follow-up
+	// work to other agents (card_handoff). A project's staff have their own.
+	Card string
 	// Approve is asked before tools that need approval run. Nil denies them.
 	Approve func(name, args string) bool
 	// Handoff lets the agent ask the user to take over its browser tab (see agent.Agent.Handoff). Only a chat

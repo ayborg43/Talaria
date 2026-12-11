@@ -934,6 +934,7 @@ private fun TodayTab(repo: Repo, pg: ProjectPageDto, onChanged: () -> Unit, onWa
                             Gap(4.dp)
                             OutlinedTextField(post, { post = it.take(5000) }, minLines = 3, maxLines = 12, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium)
                             if (x.post_add.isNotBlank()) Text("Then, on a line of its own: " + x.post_add, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (x.post_image.isNotBlank()) Text((x.shown.lineSequence().firstOrNull { it.startsWith("With the picture:") } ?: "With a picture") + " (see it on the web page)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else Text(x.shown.take(1500), style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
                         if (x.why.isNotBlank()) { Gap(4.dp); Text(x.why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         Gap(8.dp)

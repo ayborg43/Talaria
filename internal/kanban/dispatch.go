@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"talaria/internal/cron"
 )
@@ -37,9 +38,9 @@ func (d *Dispatcher) logf(format string, args ...any) {
 	}
 }
 
-// taskPrompt is what the task is asked: the card as the user wrote it. A task has no memory of any conversation, so
-// the card has to say it all.
-func taskPrompt(c Card) string {
+// TaskPrompt is what the task is asked: the card as the user wrote it. A task has no memory of any conversation, so
+// the card has to say it all. It is written again from the card when the task starts (see Store.TaskPrompt).
+func TaskPrompt(c Card) string {
 	var b strings.Builder
 	b.WriteString("You have been given a card from the user's board to do.\n\nCard: " + c.Title)
 	if c.Body != "" {
@@ -47,6 +48,26 @@ func taskPrompt(c Card) string {
 	}
 	b.WriteString("\n\nDo the work, then reply with what you did and found, so the user can review it. If you could not finish, say what stopped you.")
 	return b.String()
+}
+
+// storedPromptMax is the most a task kept by the scheduler may be asked, in bytes (the scheduler's own limit is 4000).
+const storedPromptMax = 3900
+
+// taskPrompt is the prompt kept with the task: the card's, with its body shortened to fit what the scheduler keeps. A
+// card may hold 4000 characters, which can be far more bytes; the task reads the whole card again when it starts.
+func taskPrompt(c Card) string {
+	full := TaskPrompt(c)
+	if len(full) <= storedPromptMax {
+		return full
+	}
+	over := len(full) - storedPromptMax + len("…")
+	body := c.Body
+	for len(body) > 0 && over > 0 {
+		_, n := utf8.DecodeLastRuneInString(body)
+		body, over = body[:len(body)-n], over-n
+	}
+	c.Body = body + "…"
+	return TaskPrompt(c)
 }
 
 // Sweep starts what is waiting and settles what has stopped, for one gateway. ctl is that gateway's scheduler, which

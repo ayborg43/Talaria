@@ -1261,7 +1261,7 @@ func (s *Server) settingsPost(w http.ResponseWriter, r *http.Request) {
 		}
 		profiles[in.Name] = p
 	}
-	s.Cfg.Profiles = profiles
+	s.Cfg.SetProfiles(profiles)
 	if err := config.Write(s.ConfigPath, s.Cfg); err != nil {
 		s.logf("web: settings save: %v", err)
 		fail(w, http.StatusInternalServerError, "could not save settings")

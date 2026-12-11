@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"talaria/internal/agent"
@@ -35,11 +36,15 @@ import (
 // The config is validated first, so what is saved always loads; the file is
 // synced before the rename, so a crash cannot leave half a config behind.
 func Write(path string, cfg *Config) error {
+	// Adding the built-ins changes a map, and two saves may come at once: the whole of it is done under the lock.
+	liveMu.Lock()
 	cfg.addBuiltins() // validation accepts the built-in environments
-	if err := cfg.validate(path); err != nil {
-		return err
+	err := cfg.validate(path)
+	var data []byte
+	if err == nil {
+		data, err = json.MarshalIndent(cfg, "", "\t")
 	}
-	data, err := json.MarshalIndent(cfg, "", "\t")
+	liveMu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -124,20 +129,53 @@ type ModelPrice struct {
 // Price is what a profile's model costs, and whether the owner has said. The implicit profile of a setup with no config
 // file is called "default".
 func (c *Config) Price(name string) (in, out float64, ok bool) {
+	liveMu.RLock()
+	defer liveMu.RUnlock()
 	p, found := c.Prices[name]
 	return p.In, p.Out, found
 }
 
-// SetPrice records, or with ok false forgets, what a profile's model costs.
+// liveMu guards what Settings changes while the server runs and background work reads at the same time: prices,
+// spending limits and the list of profiles. Go stops the whole process when a map is read while it is written, so a
+// price saved during a model call could take the server down.
+var liveMu sync.RWMutex
+
+// SetPrice records, or with ok false forgets, what a profile's model costs. The map is replaced, never changed in
+// place, so a copy being read or written to the file is never changed under it.
 func (c *Config) SetPrice(name string, p ModelPrice, ok bool) {
-	if !ok {
-		delete(c.Prices, name)
-		return
+	liveMu.Lock()
+	defer liveMu.Unlock()
+	next := make(map[string]ModelPrice, len(c.Prices)+1)
+	for k, v := range c.Prices {
+		next[k] = v
 	}
-	if c.Prices == nil {
-		c.Prices = map[string]ModelPrice{}
+	if ok {
+		next[name] = p
+	} else {
+		delete(next, name)
 	}
-	c.Prices[name] = p
+	c.Prices = next
+}
+
+// SpendLimits are the spending limits, read while background work runs.
+func (c *Config) SpendLimits() (day, month float64) {
+	liveMu.RLock()
+	defer liveMu.RUnlock()
+	return c.Limits.SpendPerDay, c.Limits.SpendPerMonth
+}
+
+// SetSpendLimits changes the spending limits.
+func (c *Config) SetSpendLimits(day, month float64) {
+	liveMu.Lock()
+	defer liveMu.Unlock()
+	c.Limits.SpendPerDay, c.Limits.SpendPerMonth = day, month
+}
+
+// SetProfiles replaces the list of profiles.
+func (c *Config) SetProfiles(p map[string]Profile) {
+	liveMu.Lock()
+	defer liveMu.Unlock()
+	c.Profiles = p
 }
 
 // Routing is how the model for each message is chosen when the person has not chosen one. The keyword rules always
@@ -268,6 +306,24 @@ type Slack struct {
 
 // StreamReplies reports whether replies are shown as they are written.
 func (g Slack) StreamReplies() bool { return g.Stream == nil || *g.Stream }
+
+// Teams is a Microsoft Teams bot, registered in Azure (an Azure Bot with the Teams channel on): its app ID and client
+// secret, and its tenant when the app is single-tenant. Microsoft calls the web app's public https address, at
+// /teams/messages, with each message.
+type Teams struct {
+	AppID       string `json:"app_id,omitempty"`
+	Password    string `json:"password,omitempty"`
+	PasswordEnv string `json:"password_env,omitempty"`
+	TenantID    string `json:"tenant_id,omitempty"`
+	// AllowedUsers are Microsoft Entra object IDs (GUIDs); the bot says a person's own to anyone who writes /whoami.
+	AllowedUsers []string `json:"allowed_users,omitempty"`
+	// Stream shows replies as they are written, by editing a message in place. On unless set to false.
+	Stream       *bool    `json:"stream,omitempty"`
+	Environments []string `json:"environments,omitempty"`
+}
+
+// StreamReplies reports whether replies are shown as they are written.
+func (g Teams) StreamReplies() bool { return g.Stream == nil || *g.Stream }
 
 // WhatsApp holds the WhatsApp Business Cloud API gateway's settings. Meta calls Talaria's web address with each
 // message, so it needs the web app on a public https address. The TALARIA_WHATSAPP_* environment variables are the
@@ -642,6 +698,7 @@ type Config struct {
 	Discord   Discord   `json:"discord,omitzero"`
 	Slack     Slack     `json:"slack,omitzero"`
 	WhatsApp  WhatsApp  `json:"whatsapp,omitzero"`
+	Teams     Teams     `json:"teams,omitzero"`
 	X         X         `json:"x,omitzero"`
 	Policy    Policy    `json:"policy,omitzero"`
 	Browser   Browser   `json:"browser,omitzero"`
@@ -761,7 +818,7 @@ func (c *Config) validate(path string) error {
 	for _, svc := range []struct {
 		name string
 		envs []string
-	}{{"telegram", c.Telegram.Environments}, {"discord", c.Discord.Environments}, {"slack", c.Slack.Environments}, {"whatsapp", c.WhatsApp.Environments}} {
+	}{{"telegram", c.Telegram.Environments}, {"discord", c.Discord.Environments}, {"slack", c.Slack.Environments}, {"whatsapp", c.WhatsApp.Environments}, {"teams", c.Teams.Environments}} {
 		for _, n := range svc.envs {
 			if _, defined := c.Environments[n]; n != execenv.LocalName && !defined {
 				return fmt.Errorf("%s: %s.environments lists %q, which is not defined (environments: %s)", path, svc.name, n, c.environmentList())
@@ -1310,6 +1367,19 @@ func (c *Config) SlackToken(getenv func(string) string) string {
 // SlackAppToken returns the app-level token (xapp-) Socket Mode connects with.
 func (c *Config) SlackAppToken(getenv func(string) string) string {
 	return secretFrom(c.Slack.AppToken, c.Slack.AppTokenEnv, getenv, "TALARIA_SLACK_APP_TOKEN")
+}
+
+// TeamsApp returns the Teams bot's app ID, client secret and tenant.
+func (c *Config) TeamsApp(getenv func(string) string) (id, password, tenant string) {
+	id = c.Teams.AppID
+	if id == "" {
+		id = getenv("TALARIA_TEAMS_APP_ID")
+	}
+	tenant = c.Teams.TenantID
+	if tenant == "" {
+		tenant = getenv("TALARIA_TEAMS_TENANT_ID")
+	}
+	return strings.TrimSpace(id), secretFrom(c.Teams.Password, c.Teams.PasswordEnv, getenv, "TALARIA_TEAMS_APP_PASSWORD"), strings.TrimSpace(tenant)
 }
 
 // WhatsAppToken returns the Cloud API access token.

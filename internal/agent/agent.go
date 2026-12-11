@@ -175,6 +175,11 @@ type Agent struct {
 	OfferSkillAfter int
 
 	messages []provider.Message
+	// hist guards messages against a front end reading or replacing them while a run adds to them (a page opening the
+	// chat's history mid-reply, or switching conversations). runGen is the generation a run started in: once Restore
+	// puts another conversation in, a run still finishing adds nothing more to it.
+	hist   *histState
+	runGen int64
 	// summary stands for the first summaryN messages after the system prompt, in what the model is sent; the stored
 	// conversation is whole. compactSkipUntil holds off another try after a summary failed.
 	summary          string
@@ -203,6 +208,29 @@ type unsureSet struct {
 }
 
 var unsureInit sync.Mutex // guards making the set, which a parallel call and its siblings may do together
+
+type histState struct {
+	mu  sync.Mutex
+	gen int64
+}
+
+// histOf is the agent's history lock, made on first use; copies of the agent share it.
+func (a *Agent) histOf() *histState {
+	unsureInit.Lock()
+	defer unsureInit.Unlock()
+	if a.hist == nil {
+		a.hist = &histState{}
+	}
+	return a.hist
+}
+
+// history is the messages as they are now, for the run's own reads.
+func (a *Agent) history() []provider.Message {
+	h := a.histOf()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return a.messages
+}
 
 func (a *Agent) unsureCalls() *unsureSet {
 	unsureInit.Lock()
@@ -274,7 +302,14 @@ func (a *Agent) MarkUntrusted() { atomic.StoreInt32(&a.tainted, 1) }
 func (a *Agent) ReadOutside() bool { return atomic.LoadInt32(&a.tainted) == 1 }
 
 func (a *Agent) add(m provider.Message) {
+	h := a.histOf()
+	h.mu.Lock()
+	if a.runGen != h.gen { // another conversation was put in while this run went on: it is not this run's to add to
+		h.mu.Unlock()
+		return
+	}
 	a.messages = append(a.messages, m)
+	h.mu.Unlock()
 	if a.OnMessage != nil {
 		a.OnMessage(m)
 	}
@@ -284,8 +319,9 @@ func (a *Agent) add(m provider.Message) {
 // stored conversation keeps so it can be taken up again later, with the
 // current notes and skills read fresh when it is.
 func (a *Agent) Transcript() []provider.Message {
-	out := make([]provider.Message, 0, len(a.messages))
-	for _, m := range a.messages {
+	msgs := a.history()
+	out := make([]provider.Message, 0, len(msgs))
+	for _, m := range msgs {
 		if m.Role == provider.RoleSystem {
 			continue
 		}
@@ -312,8 +348,12 @@ func (a *Agent) Restore(transcript []provider.Message) {
 		}
 		msgs = append(msgs, m)
 	}
+	h := a.histOf()
+	h.mu.Lock()
 	a.messages = msgs
+	h.gen++ // a run still finishing on the old conversation adds nothing to this one
 	a.resetSummary()
+	h.mu.Unlock()
 	if tainted {
 		atomic.StoreInt32(&a.tainted, 1)
 	}
@@ -382,9 +422,13 @@ func (a *Agent) toolSpecs() []provider.ToolSpec {
 }
 
 func (a *Agent) Run(ctx context.Context, input string) (string, error) {
+	h := a.histOf()
+	h.mu.Lock()
+	a.runGen = h.gen
 	if len(a.messages) == 0 && a.System != "" {
 		a.messages = append(a.messages, provider.Message{Role: provider.RoleSystem, Content: a.System})
 	}
+	h.mu.Unlock()
 	a.add(provider.Message{Role: provider.RoleUser, Content: input})
 
 	steps := a.MaxSteps
@@ -911,9 +955,14 @@ func (a *Agent) Safe(s string) string { return a.scrub(s) }
 // one, and what was said so far stays.
 func (a *Agent) SetSystem(s string) {
 	a.System = s
+	h := a.histOf()
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	switch {
 	case len(a.messages) > 0 && a.messages[0].Role == provider.RoleSystem && s != "":
-		a.messages[0].Content = s
+		next := append([]provider.Message(nil), a.messages...) // a copy: a reader may hold the old slice
+		next[0].Content = s
+		a.messages = next
 	case len(a.messages) > 0 && a.messages[0].Role == provider.RoleSystem:
 		a.messages = a.messages[1:]
 	case len(a.messages) > 0 && s != "":

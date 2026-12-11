@@ -153,23 +153,47 @@ func fullMask(lo, hi int) uint64 {
 
 func (e *expr) Next(after time.Time) (time.Time, bool) {
 	loc := after.Location()
-	t := time.Date(after.Year(), after.Month(), after.Day(), after.Hour(), after.Minute(), 0, 0, loc).Add(time.Minute)
+	// The clock face is walked in UTC, where no hour repeats or is skipped, and a match is read in the schedule's own
+	// zone only at the end. A time is taken only if it is truly later than after: in the hour that repeats when the
+	// clocks go back, the clock face is walked once, so a job runs once there, and never at a time already past (it
+	// used to come out earlier than after, so the job was due again at once, every few seconds, for that hour).
+	w := time.Date(after.Year(), after.Month(), after.Day(), after.Hour(), after.Minute(), 0, 0, time.UTC).Add(time.Minute)
 	// Each iteration jumps a month, day, hour or minute; a leap-day schedule needs a few hundred.
 	for i := 0; i < 20000; i++ {
 		switch {
-		case e.month&(1<<uint(t.Month())) == 0:
-			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, loc)
-		case !e.dayMatches(t):
-			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, loc)
-		case e.hour&(1<<uint(t.Hour())) == 0:
-			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, loc)
-		case e.min&(1<<uint(t.Minute())) == 0:
-			t = t.Add(time.Minute)
+		case e.month&(1<<uint(w.Month())) == 0:
+			w = time.Date(w.Year(), w.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+		case !e.dayMatches(w):
+			w = time.Date(w.Year(), w.Month(), w.Day()+1, 0, 0, 0, 0, time.UTC)
+		case e.hour&(1<<uint(w.Hour())) == 0:
+			w = time.Date(w.Year(), w.Month(), w.Day(), w.Hour()+1, 0, 0, 0, time.UTC)
+		case e.min&(1<<uint(w.Minute())) == 0:
+			w = w.Add(time.Minute)
 		default:
-			return t, true
+			// A time the clocks skip (02:30 when they go forward at 02:00) is read as the moment after the jump.
+			t := time.Date(w.Year(), w.Month(), w.Day(), w.Hour(), w.Minute(), 0, 0, loc)
+			for k := 0; k < 4 && face(t).Before(w); k++ {
+				t = t.Add(30 * time.Minute) // Go may read a skipped time before the jump; it is taken just after it
+			}
+			if t.After(after) {
+				return t, true
+			}
+			// A job that runs every hour also runs in the hour that comes twice, at its second showing; one that names
+			// its hours (a daily 01:30) runs once.
+			if e.hour == fullMask(0, 23) {
+				if t2 := t.Add(time.Hour); t2.After(after) && t2.Hour() == t.Hour() && t2.Minute() == t.Minute() {
+					return t2, true
+				}
+			}
+			w = w.Add(time.Minute)
 		}
 	}
 	return time.Time{}, false // e.g. February 31
+}
+
+// face is a time's clock face, as a UTC time, for comparing with the one walked in Next.
+func face(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.UTC)
 }
 
 // parseField reads one cron field into a bitset of allowed values.

@@ -3,6 +3,7 @@ package social
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -43,11 +44,11 @@ func TestTheToolAsksForEveryPostAndRefusesABadOneAtOnce(t *testing.T) {
 	r := tool.NewRegistry()
 	var sent []string
 	Register(r, Options{
-		X: func(_ context.Context, text string) (string, error) {
+		X: func(_ context.Context, text string, _ *Picture) (string, error) {
 			sent = append(sent, "x:"+text)
 			return "posted", nil
 		},
-		Browser: func(_ context.Context, p Post) (string, error) {
+		Browser: func(_ context.Context, p Post, _ *Picture) (string, error) {
 			sent = append(sent, p.Site+":"+p.Whole())
 			return "posted", nil
 		},
@@ -120,5 +121,48 @@ func TestAnEditedPostIsCheckedAgain(t *testing.T) {
 	}
 	if _, _, err := Edited(`{"site":"forum.example","text":"first"}`, "second"); err != nil {
 		t.Fatalf("a site that was accepted when asked stays accepted: %v", err)
+	}
+}
+
+func TestAPostCarriesAKeptPictureAndShowsItsName(t *testing.T) {
+	r := tool.NewRegistry()
+	var got *Picture
+	Register(r, Options{
+		Browser: func(_ context.Context, p Post, pic *Picture) (string, error) { got = pic; return "posted", nil },
+		Picture: func(id string) (Picture, error) {
+			switch id {
+			case "img1":
+				return Picture{Name: "launch.png", MIME: "image/png", Data: []byte("png")}, nil
+			case "doc1":
+				return Picture{Name: "plan.pdf", MIME: "application/pdf", Data: []byte("%PDF")}, nil
+			}
+			return Picture{}, errors.New("no such file")
+		},
+	})
+	tl, _ := r.Get("social_post")
+	good := json.RawMessage(`{"site":"linkedin","text":"We launched","image":"img1"}`)
+	if d := tl.Describe(good); !strings.Contains(d, "With the picture: launch.png") {
+		t.Fatalf("the person sees which picture: %q", d)
+	}
+	for _, bad := range []string{`{"site":"linkedin","text":"x","image":"doc1"}`, `{"site":"linkedin","text":"x","image":"nope"}`} {
+		if tl.NeedsApprovalFor(json.RawMessage(bad)) {
+			t.Fatalf("%s is refused at once", bad)
+		}
+	}
+	if _, err := tl.Run(context.Background(), good); err != nil || got == nil || got.Name != "launch.png" {
+		t.Fatalf("the picture goes with it: %v %+v", err, got)
+	}
+	if !strings.Contains(Task(Post{Site: "linkedin.com", Text: "x", Image: "img1"}), AttachTool) {
+		t.Fatal("the browser run is told to attach it")
+	}
+	// Where no files are kept, a post with a picture is refused rather than posted without it.
+	r2 := tool.NewRegistry()
+	Register(r2, Options{Browser: func(context.Context, Post, *Picture) (string, error) { return "", nil }})
+	tl2, _ := r2.Get("social_post")
+	if tl2.NeedsApprovalFor(good) {
+		t.Fatal("a picture that cannot be found is not silently dropped")
+	}
+	if args, _, err := Edited(string(good), "We launched today"); err != nil || PictureOf(args) != "img1" {
+		t.Fatalf("an edit keeps the picture: %v %s", err, args)
 	}
 }

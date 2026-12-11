@@ -228,6 +228,7 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 		// Only for the activity log, which says whose job made each call. A job has no
 		// cron tools: it must not schedule more jobs.
 		Origin: "job:" + j.ID, Gateway: j.Gateway, ChatID: j.ChatID, NoCron: true, Activity: r.sink,
+		Card: cardOf(j),
 		// A project's work never sees the person's own notes or conversations; its staff keep the project's.
 		Private: inProject,
 		// The morning brief may leave suggestions for the user to start or hide; no other job proposes anything.
@@ -238,6 +239,12 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 	}
 	// A card that runs after others is handed what they reported, read now so a rerun gets their latest. It is other
 	// agents' work, perhaps from pages they read, so the run starts as one that has read outside text.
+	if j.Card != "" && j.Kind == cron.KindTask && j.Session == "" && r.rt.Cards() != nil {
+		// The kept task may carry a shortened copy of the card (the scheduler keeps 4000 bytes): it is asked the whole.
+		if whole, ok := r.rt.Cards().TaskPrompt(j.Card); ok && strings.HasPrefix(prompt, "You have been given a card") {
+			prompt = whole
+		}
+	}
 	if j.Card != "" && j.Kind == cron.KindTask && r.rt.Cards() != nil {
 		if earlier := r.rt.Cards().EarlierReports(j.Card); earlier != "" {
 			prompt += "\n\n" + earlier
@@ -602,4 +609,12 @@ func (r *jobRunner) carryOut(ctx context.Context, a *agent.Agent, work *project.
 		return "", cron.Acted(cron.Final(err)) // it may have happened: it is not run again
 	}
 	return "", cron.Final(err)
+}
+
+// cardOf is the board card a job does, for a card's own task; "" for anything else.
+func cardOf(j cron.Job) string {
+	if j.Kind == cron.KindTask && j.Session == "" {
+		return j.Card
+	}
+	return ""
 }

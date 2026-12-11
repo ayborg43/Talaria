@@ -1127,6 +1127,7 @@ html{caret-color:var(--brass-text);accent-color:var(--brass);scrollbar-color:var
 .day-state{margin-left:auto;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}.day-state .muted{margin:0;font-size:13px}
 .day-cards li{display:grid;gap:4px}.btn-row.tight{gap:4px;margin:0}.btn-row.tight .btn{flex:0 0 auto}
 .action-shown{white-space:pre-wrap;word-break:break-word;font-size:13px;background:var(--surface2,rgba(0,0,0,.04));padding:8px 10px;border-radius:8px;margin:0;max-height:240px;overflow:auto}
+.post-pic{display:block;max-width:min(100%,320px);max-height:240px;border-radius:8px;margin:6px 0;object-fit:contain;border:1px solid var(--line,rgba(0,0,0,.1))}
 /* The overview across projects: one row a project, a grid on wide screens and stacked on phones. */
 .ov{display:flex;flex-direction:column}
 .ov-row{display:grid;grid-template-columns:minmax(0,1.6fr) 1fr .8fr .8fr minmax(0,1.8fr);gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line);text-decoration:none;color:inherit;font-variant-numeric:tabular-nums;font-size:14px}

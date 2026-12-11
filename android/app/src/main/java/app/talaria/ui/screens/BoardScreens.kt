@@ -170,6 +170,7 @@ private fun CardRow(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Pill(agentLabel(c.agent, main), if (c.agent.isBlank()) Tone.Neutral else Tone.Info)
                 if (c.allow_risky) Pill("may act freely", Tone.Brass)
+                if (c.allow_handoff) Pill("may hand on", Tone.Brass)
                 when (c.status) { "failed" -> Pill("failed", Tone.Bad); "blocked" -> Pill("blocked", Tone.Bad); "cancelled" -> Pill("stopped"); "lost" -> Pill("lost") }
             }
             if (before.isNotEmpty()) {
@@ -213,6 +214,7 @@ fun CardFormScreen(repo: Repo, card: CardDto?, onDone: () -> Unit, onWatch: (Str
     var body by remember { mutableStateOf(card?.body.orEmpty()) }
     var agent by remember { mutableStateOf(card?.agent.orEmpty()) }
     var risky by remember { mutableStateOf(card?.allow_risky ?: false) }
+    var handoff by remember { mutableStateOf(card?.allow_handoff ?: false) }
     var after by remember { mutableStateOf(card?.after.orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -235,7 +237,7 @@ fun CardFormScreen(repo: Repo, card: CardDto?, onDone: () -> Unit, onWatch: (Str
             }
         }
     }, project))
-    suspend fun saveEdit() { post("action" to "edit", "id" to card!!.id, "title" to title.trim(), "body" to body.trim(), "agent" to agent, "allow_risky" to risky, "after" to after) }
+    suspend fun saveEdit() { post("action" to "edit", "id" to card!!.id, "title" to title.trim(), "body" to body.trim(), "agent" to agent, "allow_risky" to risky, "allow_handoff" to handoff, "after" to after) }
 
     Column(modifier.fillMaxSize()) {
         TopAppBar(
@@ -270,6 +272,13 @@ fun CardFormScreen(repo: Repo, card: CardDto?, onDone: () -> Unit, onWatch: (Str
                     Text("Its task may use tools that normally ask you first (send, change, delete). It cannot ask you while it works.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(risky, null, modifier = Modifier.padding(start = 12.dp))
+            }
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(MaterialTheme.shapes.medium).clickable(enabled = !running) { handoff = !handoff }, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Let it hand on work", style = MaterialTheme.typography.titleSmall)
+                    Text("Follow-up work its agent gives to other agents starts by itself. Otherwise it waits in the backlog for you. What is handed on never may act freely.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(handoff, null, modifier = Modifier.padding(start = 12.dp))
             }
             // Any other card may come first, except one that already runs after this one (that would be a loop).
             val allCards = meta.value?.cards.orEmpty()
@@ -307,12 +316,12 @@ fun CardFormScreen(repo: Repo, card: CardDto?, onDone: () -> Unit, onWatch: (Str
 
             if (card == null) {
                 Button(
-                    onClick = { go { post("action" to "add", "title" to title.trim(), "body" to body.trim(), "agent" to agent, "allow_risky" to risky, "after" to after, "column" to "backlog") } },
+                    onClick = { go { post("action" to "add", "title" to title.trim(), "body" to body.trim(), "agent" to agent, "allow_risky" to risky, "allow_handoff" to handoff, "after" to after, "column" to "backlog") } },
                     enabled = title.isNotBlank() && !busy, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 ) { Text("Add to backlog") }
                 Gap(8.dp)
                 SecondaryButton(
-                    onClick = { go { post("action" to "add", "title" to title.trim(), "body" to body.trim(), "agent" to agent, "allow_risky" to risky, "after" to after, "column" to "ready") } },
+                    onClick = { go { post("action" to "add", "title" to title.trim(), "body" to body.trim(), "agent" to agent, "allow_risky" to risky, "allow_handoff" to handoff, "after" to after, "column" to "ready") } },
                     enabled = title.isNotBlank() && agent.isNotBlank() && !busy, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 ) { Text("Add and start") }
             } else if (running) {

@@ -22,7 +22,21 @@ type Post struct {
 	Text  string `json:"text"`            // the post, exactly as it is to appear
 	Link  string `json:"link,omitempty"`  // an address to go with it, if the post is not to carry it in its text
 	Where string `json:"where,omitempty"` // a subreddit, page, group or community to post in, where the site has them
+	// Image is a picture to go with it: the id of a kept file (files_list), a PNG, JPEG, GIF or WebP image.
+	Image string `json:"image,omitempty"`
+
+	imageName string // what the picture is called, for the person to read; set when it was found
 }
+
+// Picture is a kept picture to post.
+type Picture struct {
+	Name string
+	MIME string
+	Data []byte
+}
+
+// MaxPicture is the largest picture a post carries, in bytes: what the sites take for a photo.
+const MaxPicture = 5 << 20
 
 // MaxText is the longest post kept: far past any site's own limit, and a page of text to read before allowing it.
 const MaxText = 5000
@@ -81,7 +95,7 @@ func (p Post) Clean(extra []string) (Post, error) {
 	if err != nil {
 		return p, err
 	}
-	p.Site, p.Text, p.Link, p.Where = h, strings.TrimSpace(p.Text), strings.TrimSpace(p.Link), strings.TrimSpace(p.Where)
+	p.Site, p.Text, p.Link, p.Where, p.Image = h, strings.TrimSpace(p.Text), strings.TrimSpace(p.Link), strings.TrimSpace(p.Where), strings.TrimSpace(p.Image)
 	if p.Text == "" {
 		return p, errors.New("text is empty: write the whole post, exactly as it is to appear")
 	}
@@ -114,68 +128,106 @@ func (p Post) Shown() string {
 	if p.Where != "" {
 		where += " (" + p.Where + ")"
 	}
-	return "Post on " + where + ", in your name:\n\n" + p.Whole()
+	out := "Post on " + where + ", in your name:\n\n" + p.Whole()
+	if p.Image != "" {
+		name := p.imageName
+		if name == "" {
+			name = "kept file " + p.Image
+		}
+		out += "\n\nWith the picture: " + name
+	}
+	return out
 }
 
 // Options are how posts go out. X posts on X through its API; Browser posts anywhere through the browser. Either may
 // be nil. Extra are the person's own social sites.
 type Options struct {
-	X       func(ctx context.Context, text string) (string, error)
-	Browser func(ctx context.Context, p Post) (string, error)
+	X       func(ctx context.Context, text string, pic *Picture) (string, error)
+	Browser func(ctx context.Context, p Post, pic *Picture) (string, error)
 	Extra   []string
+	// Picture finds a kept picture by its id; nil when no files are kept here, and a post then carries none.
+	Picture func(id string) (Picture, error)
+}
+
+// picture is the post's picture, checked: nil when it has none.
+func (o Options) picture(p *Post) (*Picture, error) {
+	if p.Image == "" {
+		return nil, nil
+	}
+	if o.Picture == nil {
+		return nil, errors.New("no pictures are kept here, so this post cannot carry one: post it without image")
+	}
+	pic, err := o.Picture(p.Image)
+	if err != nil {
+		return nil, fmt.Errorf("image %q: %v (files_list shows the kept files)", p.Image, err)
+	}
+	if !strings.HasPrefix(pic.MIME, "image/") {
+		return nil, fmt.Errorf("image %q is not a picture: a post carries a PNG, JPEG, GIF or WebP image", p.Image)
+	}
+	if len(pic.Data) > MaxPicture {
+		return nil, fmt.Errorf("the picture is %d MB and a post carries at most %d MB", len(pic.Data)>>20, MaxPicture>>20)
+	}
+	p.imageName = pic.Name
+	return &pic, nil
 }
 
 // Register gives the agent social_post.
 func Register(r *tool.Registry, o Options) {
-	parse := func(raw json.RawMessage) (Post, error) {
+	parse := func(raw json.RawMessage) (Post, *Picture, error) {
 		var p Post
 		if err := json.Unmarshal(raw, &p); err != nil {
-			return p, err
+			return p, nil, err
 		}
-		return p.Clean(o.Extra)
+		p, err := p.Clean(o.Extra)
+		if err != nil {
+			return p, nil, err
+		}
+		pic, err := o.picture(&p)
+		return p, pic, err
 	}
 	r.Register(tool.Tool{
 		Name: "social_post",
 		Description: "Post on social media in the person's name: X, LinkedIn, Facebook, Instagram, Threads, Bluesky, Reddit, Mastodon " +
 			"or another social site. Write the whole post exactly as it is to appear; the person reads it word for word and allows it " +
 			"(or edits it) before anything goes out, and it is posted exactly as allowed. Use this for every post: do not post by " +
-			"clicking and typing in the browser yourself. Text only, with an optional link; it cannot attach pictures or video. " +
-			"A post on X holds 280 characters.",
+			"clicking and typing in the browser yourself. Text, an optional link and an optional picture (a kept image, by its id " +
+			"from files_list); it cannot attach video. A post on X holds 280 characters.",
 		Schema: json.RawMessage(`{"type":"object","properties":{
 			"site":{"type":"string","description":"x, linkedin, facebook, instagram, threads, bluesky, reddit, mastodon, or a social site's address"},
 			"text":{"type":"string","description":"the whole post, exactly as it is to appear"},
 			"link":{"type":"string","description":"an address to add on a line of its own, if the text does not carry it"},
-			"where":{"type":"string","description":"where on the site, if it has such places: a subreddit (r/startups), a company page, a group"}},
+			"where":{"type":"string","description":"where on the site, if it has such places: a subreddit (r/startups), a company page, a group"},
+			"image":{"type":"string","description":"a picture to go with it: the id of a kept image (files_list)"}},
 			"required":["site","text"]}`),
 		// It speaks as the person, in public, so it always asks; a post that cannot go out (no site, too long for X)
 		// is not put to anyone: it is refused at once, saying why.
-		NeedsApprovalFor: func(raw json.RawMessage) bool { _, err := parse(raw); return err == nil },
+		NeedsApprovalFor: func(raw json.RawMessage) bool { _, _, err := parse(raw); return err == nil },
 		RiskFor: func(raw json.RawMessage) tool.Risk {
-			if _, err := parse(raw); err != nil {
+			if _, _, err := parse(raw); err != nil {
 				return 0
 			}
 			return tool.RiskPosts
 		},
 		Egress: tool.Always,
 		Describe: func(raw json.RawMessage) string {
-			p, err := parse(raw)
+			p, _, err := parse(raw)
 			if err != nil {
 				return ""
 			}
 			return p.Shown()
 		},
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
-			p, err := parse(raw)
+			p, pic, err := parse(raw)
 			if err != nil {
 				return "", err
 			}
 			if p.Site == "x.com" && o.X != nil {
-				return o.X(ctx, p.Whole())
+				return o.X(ctx, p.Whole(), pic)
 			}
 			if o.Browser == nil {
 				return "", errors.New("not posted: there is no browser here to post with" + map[bool]string{true: ", and no X token is set", false: ""}[p.Site == "x.com"])
 			}
-			return o.Browser(ctx, p)
+			return o.Browser(ctx, p, pic)
 		},
 	})
 }
@@ -191,6 +243,11 @@ func Task(p Post) string {
 		fmt.Fprintf(&b, "Post it in: %s.\n", p.Where)
 	}
 	b.WriteString("\n--- the post ---\n" + p.Whole() + "\n--- end ---\n\n")
+	if p.Image != "" {
+		b.WriteString("It goes with a picture: once the post box is open, call " + AttachTool + " to attach it (with the ref of the " +
+			"site's photo or media button or file input, or with no ref to use the page's own file input), check it shows in the post, " +
+			"then publish. Never publish it without the picture; if it cannot be attached, stop and say so.\n\n")
+	}
 	b.WriteString("Open the site, start a new post (in the place named, if any), type the post into the post box, and publish it. " +
 		"Type the post in one go if you can; if the box needs it in parts, type each part exactly as it appears in the post. " +
 		"Close any pop-up that is in the way. If a page asks you to choose who sees it, choose the public or default choice.\n" +
@@ -198,6 +255,16 @@ func Task(p Post) string {
 		"Do not type anything that is not part of the post, do not post anything else, and do not like, follow, reply to or message anyone. " +
 		"When it is posted, answer with where it was posted and its address if the page shows it.")
 	return b.String()
+}
+
+// AttachTool is the browser run's one way to add the post's picture: it attaches that picture and no other file.
+const AttachTool = "browser_attach_picture"
+
+// PictureOf is a kept social_post call's picture, by its kept file's id, or "".
+func PictureOf(args string) string {
+	var p Post
+	_ = json.Unmarshal([]byte(args), &p)
+	return strings.TrimSpace(p.Image)
 }
 
 // System is the browser run's framing.

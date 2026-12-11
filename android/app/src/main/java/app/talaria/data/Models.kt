@@ -156,7 +156,7 @@ data class PersonasDto(
 @Serializable
 data class CardDto(
     val id: String = "", val title: String = "", val body: String = "", val column: String = "backlog",
-    val agent: String = "", val allow_risky: Boolean = false, val job: String = "", val status: String = "", val result: String = "",
+    val agent: String = "", val allow_risky: Boolean = false, val allow_handoff: Boolean = false, val job: String = "", val status: String = "", val result: String = "",
     /** The cards this one runs after: it waits for them and its task is handed what they reported. */
     val after: List<String> = emptyList(),
     /** The staff member who gave it to the one doing it (a lead's plan, or a handoff). */
@@ -191,7 +191,7 @@ data class ProjectTemplateDto(val id: String = "", val name: String = "", val ab
 data class ActionDto(
     val id: Long = 0, val agent: String = "", val who: String = "", val tool: String = "", val shown: String = "", val why: String = "",
     /** For a post, its words, which you can change before allowing it. */
-    val post: String = "", val post_add: String = "",
+    val post: String = "", val post_add: String = "", val post_image: String = "",
     val flagged: Boolean = false, val at: String = "", val status: String = "", val result: String = "", val settled: String = "",
 )
 

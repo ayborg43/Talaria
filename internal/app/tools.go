@@ -130,6 +130,9 @@ func (rt *Runtime) baseTools(o AgentOptions, sessions *memory.Sessions, sessionI
 			// chat without a scheduler (the command line): nothing there would ever start a card.
 			Create: !o.NoCron && ctl != nil,
 		}
+		if _, inProject := rt.cfg.Projects.ByChat(gw, chat); !inProject {
+			binding.Card = o.Card
+		}
 		if _, inProject := rt.cfg.Projects.ByChat(gw, chat); !inProject && rt.cfg.Projects != nil && rt.agents != nil {
 			// The person's own chat can put cards on a project's board, for its staff.
 			binding.ProjectNames = func() []string {

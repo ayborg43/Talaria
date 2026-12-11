@@ -42,7 +42,8 @@ func usagePrices(cfg *config.Config) usage.Prices {
 // spendLimits reads the spending limits from the config at each check, so one saved under Settings applies at once.
 func spendLimits(cfg *config.Config) func() usage.Limits {
 	return func() usage.Limits {
-		return usage.Limits{Day: cfg.Limits.SpendPerDay, Month: cfg.Limits.SpendPerMonth}
+		day, month := cfg.SpendLimits()
+		return usage.Limits{Day: day, Month: month}
 	}
 }
 

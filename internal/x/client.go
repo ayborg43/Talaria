@@ -8,8 +8,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strings"
@@ -216,11 +218,14 @@ type Posted struct {
 	Text string `json:"text"`
 }
 
-// Post publishes text, or replies to replyTo when given.
-func (c *Client) Post(ctx context.Context, text, replyTo string) (Posted, error) {
+// Post publishes text, or replies to replyTo when given, with the uploaded media given.
+func (c *Client) Post(ctx context.Context, text, replyTo string, media ...string) (Posted, error) {
 	payload := map[string]any{"text": text}
 	if replyTo != "" {
 		payload["reply"] = map[string]string{"in_reply_to_tweet_id": replyTo}
+	}
+	if len(media) > 0 {
+		payload["media"] = map[string]any{"media_ids": media}
 	}
 	var posted Posted
 	if err := c.do(ctx, http.MethodPost, "/tweets", nil, payload, &posted); err != nil {
@@ -239,4 +244,48 @@ func writeUnsure(method string, err error) error {
 		return err
 	}
 	return tool.Uncertain(err)
+}
+
+// UploadImage uploads a picture for a post and returns its media id. Nothing is public until a post uses it.
+func (c *Client) UploadImage(ctx context.Context, name, mime string, data []byte) (string, error) {
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	w.WriteField("media_category", "tweet_image")
+	w.WriteField("media_type", mime)
+	part, err := w.CreateFormFile("media", name)
+	if err != nil {
+		return "", err
+	}
+	part.Write(data)
+	w.Close()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base()+"/media/upload", &body)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return "", fmt.Errorf("X is not answering: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var r struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+		MediaIDString string `json:"media_id_string"`
+	}
+	json.Unmarshal(raw, &r)
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return "", fmt.Errorf("X did not take the picture: HTTP %d (the token needs the media.write scope)", resp.StatusCode)
+	}
+	id := r.Data.ID
+	if id == "" {
+		id = r.MediaIDString
+	}
+	if id == "" {
+		return "", errors.New("X took the picture but gave no id for it")
+	}
+	return id, nil
 }

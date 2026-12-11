@@ -122,10 +122,11 @@ type chat struct {
 	pending  []provider.Message // a stored conversation to take up when the next agent is built
 	cancel   context.CancelFunc
 	runCtx   context.Context
-	profile  string       // model profile chosen with /model; "" is the default
-	once     string       // a profile for the next task only: a retry on a stronger model
-	onceKind routing.Kind // what the reply it replaces was taken for
-	lastKind string       // what the router took the latest message for, to say where its cost went
+	ended    chan struct{} // closed when the task running now has finished unwinding; nil when none runs
+	profile  string        // model profile chosen with /model; "" is the default
+	once     string        // a profile for the next task only: a retry on a stronger model
+	onceKind routing.Kind  // what the reply it replaces was taken for
+	lastKind string        // what the router took the latest message for, to say where its cost went
 	// persona is the named agent this chat is talking with now, or nil; baseSystem is the system prompt the agent was
 	// built with, to which the persona's is added.
 	persona    *Persona
@@ -521,6 +522,15 @@ func (e *Engine) SetHistory(chatID int64, transcript []provider.Message) {
 	c := e.chatFor(chatID)
 	c.stop()
 	c.mu.Lock()
+	ended := c.ended
+	c.mu.Unlock()
+	if ended != nil { // let the stopped task finish what it is writing, so none of it lands in the conversation put in
+		select {
+		case <-ended:
+		case <-time.After(historyWait):
+		}
+	}
+	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.agent == nil {
 		c.pending = append([]provider.Message(nil), transcript...)
@@ -528,6 +538,10 @@ func (e *Engine) SetHistory(chatID int64, transcript []provider.Message) {
 	}
 	c.agent.Restore(transcript)
 }
+
+// historyWait is how long a switch of conversation waits for a stopped task to finish. A task stuck in a tool past it
+// still adds nothing to the new conversation (the agent knows it was replaced); it may only still show on the page.
+const historyWait = 5 * time.Second
 
 // stop cancels the running task, reporting whether there was one.
 func (c *chat) stop() bool {
@@ -570,8 +584,10 @@ func (e *Engine) runOneWith(c *chat, text string, job *resumeJob) {
 		defer rw.RunEnd(c.id) // the first defer, so the last to run: after the reply is delivered
 	}
 	ctx, cancel := context.WithCancel(e.root)
+	ended := make(chan struct{})
+	defer close(ended) // the last thing: the task has finished touching the conversation
 	c.mu.Lock()
-	c.cancel, c.runCtx = cancel, ctx
+	c.cancel, c.runCtx, c.ended = cancel, ctx, ended
 	if job != nil {
 		c.task = job.h.Task
 	} else {
@@ -625,6 +641,9 @@ func (e *Engine) runOneWith(c *chat, text string, job *resumeJob) {
 		cancel()
 		c.mu.Lock()
 		c.cancel, c.live = nil, nil
+		if c.ended == ended {
+			c.ended = nil
+		}
 		c.mu.Unlock()
 	}()
 

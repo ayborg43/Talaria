@@ -31,7 +31,78 @@ type Binding struct {
 	// ProjectNames lists the projects Projects can find, for the tools' help.
 	ProjectNames func() []string
 
+	// Card is the card the agent is doing, when it is a card's task on this board: it is given card_handoff, to pass
+	// follow-up work to another agent. "" offers none.
+	Card string
+
 	project string // the project whose board this is, when retargeted by on
+}
+
+// Handoff limits: how many cards one card may hand on, and how long a line of handed-on cards may grow.
+const (
+	MaxHandoffs     = 3
+	MaxHandoffDepth = 5
+)
+
+// handOff makes a follow-up card for another agent: it runs after the card being done, and is handed its report. It
+// waits in Backlog unless the person let that card hand on work, and it never may use tools that normally ask first.
+func (b Binding) handOff(to, title, detail string) (string, error) {
+	saved := b.agents()
+	if strings.TrimSpace(to) == "" {
+		return "", errors.New("say which agent: to")
+	}
+	if err := ValidAgent(to, saved); err != nil {
+		return "", err
+	}
+	to = CanonicalAgent(to, saved)
+	cards, err := b.Store.Board(b.Gateway, b.ChatID)
+	if err != nil {
+		return "", err
+	}
+	here, ok := cards[b.Card]
+	if !ok {
+		return "", errors.New("the card you are doing is no longer on the board")
+	}
+	n := 0
+	for _, c := range cards {
+		if c.From == here.ID {
+			n++
+		}
+	}
+	if n >= MaxHandoffs {
+		return "", fmt.Errorf("this card has handed on %d cards already, the most", MaxHandoffs)
+	}
+	depth := 1
+	for c, seen := here, map[string]bool{here.ID: true}; c.From != "" && depth <= MaxHandoffDepth; depth++ {
+		next, ok := cards[c.From]
+		if !ok || seen[next.ID] {
+			break
+		}
+		seen[next.ID], c = true, next
+	}
+	if depth >= MaxHandoffDepth {
+		return "", fmt.Errorf("this card is already %d handoffs down a line of work: say what is left in your report instead", depth-1)
+	}
+	col := Backlog
+	if here.AllowHandoff {
+		col = Ready
+	}
+	by := here.Agent
+	if by == "" {
+		by = Main
+	}
+	c, err := b.Store.Add(b.Gateway, b.ChatID, Card{Title: title, Body: detail, Column: col, Agent: to, After: []string{here.ID},
+		AllowHandoff: here.AllowHandoff, By: by, From: here.ID})
+	if err != nil {
+		return "", err
+	}
+	if col == Ready {
+		if b.Kick != nil {
+			b.Kick()
+		}
+		return fmt.Sprintf("handed to %s as card %s: it starts after this card finishes and is given what you report", to, c.ID), nil
+	}
+	return fmt.Sprintf("handed to %s as card %s: it waits in the backlog for the person to start it, then runs after this card and is given what you report", to, c.ID), nil
 }
 
 // Board is a project's board, as Binding.Projects finds it.
@@ -158,6 +229,23 @@ func RegisterTools(r *tool.Registry, b Binding) {
 		h, _ := json.Marshal(help)
 		projectProp = `,"project":{"type":"string","description":` + string(h) + `}`
 		projectNote = " To give a card to a project's staff member, name the project: each project has its own board."
+	}
+	if b.Card != "" {
+		r.Register(tool.Tool{
+			Name: "card_handoff",
+			Description: fmt.Sprintf("Hand a follow-up piece of work to another of the person's agents (or %q) as a new card on the board. It runs after "+
+				"the card you are doing finishes and is given what you report. It waits in the backlog for the person unless they let this card "+
+				"hand on work. At most %d per card. The detail must say everything the agent doing it needs: it remembers no chat.", Main, MaxHandoffs),
+			Schema: json.RawMessage(`{"type":"object","properties":{"to":{"type":"string","description":"the agent's name"},"title":{"type":"string"},` +
+				`"detail":{"type":"string","description":"everything the agent doing it needs to know"}},"required":["to","title","detail"]}`),
+			Run: func(_ context.Context, raw json.RawMessage) (string, error) {
+				var a struct{ To, Title, Detail string }
+				if err := json.Unmarshal(raw, &a); err != nil {
+					return "", err
+				}
+				return b.handOff(a.To, a.Title, a.Detail)
+			},
+		})
 	}
 	r.Register(tool.Tool{
 		Name:        "kanban_list",

@@ -74,23 +74,56 @@ func sizeOf(msgs []provider.Message) int {
 // withSummary is the conversation with the turns the summary stands for replaced by it. The system prompt, if there is
 // one, stays first.
 func (a *Agent) withSummary() []provider.Message {
-	if a.summary == "" || a.summaryN <= 0 {
-		return a.messages
+	msgs, summary, summaryN := a.snapshot()
+	if summary == "" || summaryN <= 0 {
+		return msgs
 	}
 	var out []provider.Message
-	rest := a.messages
+	rest := msgs
 	if len(rest) > 0 && rest[0].Role == provider.RoleSystem {
 		out = append(out, rest[0])
 		rest = rest[1:]
 	}
-	if a.summaryN > len(rest) {
-		return a.messages // the conversation shrank under the summary (it was replaced): send it as it is
+	if summaryN > len(rest) {
+		return msgs // the conversation shrank under the summary (it was replaced): send it as it is
 	}
-	out = append(out, provider.Message{Role: provider.RoleUser, Content: summaryNote + a.summary})
-	return append(out, rest[a.summaryN:]...)
+	note := provider.Message{Role: provider.RoleUser, Content: summaryNote + summary}
+	// Within one long task the summary may cover the request being worked on as well as the work since: the request
+	// is then sent word for word after the note, so the model never works from a summary of what it was asked.
+	if ask := lastAsk(rest, summaryN); ask >= 0 {
+		note.Content += askNote + rest[ask].Content
+		note.Images = rest[ask].Images
+	}
+	out = append(out, note)
+	return append(out, rest[summaryN:]...)
 }
 
-// resetSummary forgets the summary, for a conversation that was replaced.
+// askNote introduces the user's request, kept word for word under a summary that covers it.
+const askNote = "\n\n[The request being worked on now, exactly as the user wrote it:]\n"
+
+// lastAsk is the user's latest message, when it lies within the first n messages (those a summary stands for) and
+// none follows them; -1 otherwise.
+func lastAsk(conv []provider.Message, n int) int {
+	for i := len(conv) - 1; i >= 0; i-- {
+		if conv[i].Role == provider.RoleUser {
+			if i < n {
+				return i
+			}
+			return -1
+		}
+	}
+	return -1
+}
+
+// snapshot is the messages and the summary as they are now, read together.
+func (a *Agent) snapshot() ([]provider.Message, string, int) {
+	h := a.histOf()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return a.messages, a.summary, a.summaryN
+}
+
+// resetSummary forgets the summary, for a conversation that was replaced. The caller holds the history lock.
 func (a *Agent) resetSummary() { a.summary, a.summaryN, a.compactSkipUntil = "", 0, 0 }
 
 // compact summarizes older turns if what would be sent is too long. It never fails the run: when the summary cannot
@@ -100,43 +133,42 @@ func (a *Agent) compact(ctx context.Context) {
 		return
 	}
 	view := a.withSummary()
-	if sizeOf(view) <= a.CompactAt || len(a.messages) < a.compactSkipUntil {
+	msgs, _, summaryN := a.snapshot()
+	h := a.histOf()
+	h.mu.Lock()
+	skipUntil, gen := a.compactSkipUntil, h.gen
+	h.mu.Unlock()
+	if sizeOf(view) <= a.CompactAt || len(msgs) < skipUntil {
 		return
 	}
 	start := 0
-	if len(a.messages) > 0 && a.messages[0].Role == provider.RoleSystem {
+	if len(msgs) > 0 && msgs[0].Role == provider.RoleSystem {
 		start = 1
 	}
-	conv := a.messages[start:] // what the summary may stand for: everything after the system prompt
-	if a.summaryN > len(conv) {
+	conv := msgs[start:] // what the summary may stand for: everything after the system prompt
+	if summaryN > len(conv) {
+		h.mu.Lock()
 		a.resetSummary() // the conversation was replaced under it
+		h.mu.Unlock()
+		summaryN = 0
 	}
 
-	// The newest turns stay word for word, up to a third of the limit. Cut where a tool's answer is not parted from its
-	// call (a message that is not a tool result), and never after the latest thing the user said.
-	lastUser := -1
-	for i := len(conv) - 1; i >= 0; i-- {
-		if conv[i].Role == provider.RoleUser {
-			lastUser = i
-			break
-		}
-	}
-	if lastUser < 0 {
-		return
-	}
+	// The newest turns stay word for word, up to a third of the limit, and always the latest step. Cut where a tool's
+	// answer is not parted from its call (a message that is not a tool result). A long task (one request, then many
+	// steps) may be summarized past the request: the request itself is still sent word for word (see withSummary).
 	cut, kept := len(conv), 0
 	for cut > 0 && kept+size(conv[cut-1]) <= a.CompactAt/3 {
 		cut--
 		kept += size(conv[cut])
 	}
-	cut = min(cut, lastUser)
-	for cut < lastUser && conv[cut].Role == provider.RoleTool {
-		cut++
+	cut = min(cut, len(conv)-1)
+	for cut > 0 && conv[cut].Role == provider.RoleTool {
+		cut-- // back to the call these results answer, which stays with them
 	}
-	if cut <= a.summaryN {
+	if cut <= summaryN {
 		return // nothing new would be covered
 	}
-	fresh := conv[a.summaryN:cut]
+	fresh := conv[summaryN:cut]
 	if sizeOf(fresh) < minCompactGain {
 		return
 	}
@@ -144,7 +176,13 @@ func (a *Agent) compact(ctx context.Context) {
 	if a.BeforeModel != nil && a.BeforeModel(ctx) != nil {
 		return // the budget or the spending limit says no: not worth being stopped for
 	}
-	text, err := a.summarize(ctx, a.summary, fresh)
+	_, prior, _ := a.snapshot()
+	text, err := a.summarize(ctx, prior, fresh)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.gen != gen {
+		return // another conversation was put in while the summary was written: it stands for nothing there
+	}
 	if err != nil || strings.TrimSpace(text) == "" {
 		if ctx.Err() == nil {
 			a.compactSkipUntil = len(a.messages) + compactRetryAfter

@@ -218,7 +218,7 @@ func (s *Server) workdayState(p project.Project, days int, agent string) map[str
 			acts[i].Shown, acts[i].Result = s.Scrub(acts[i].Shown), s.Scrub(acts[i].Result)
 		}
 		if acts[i].Tool == "social_post" && acts[i].Status == project.ActionPending { // its words, to change before allowing
-			acts[i].Post, acts[i].PostAdd = social.TextOf(acts[i].Args), social.AddedTo(acts[i].Args)
+			acts[i].Post, acts[i].PostAdd, acts[i].PostImage = social.TextOf(acts[i].Args), social.AddedTo(acts[i].Args), social.PictureOf(acts[i].Args)
 			if s.Scrub != nil {
 				acts[i].Post = s.Scrub(acts[i].Post)
 			}

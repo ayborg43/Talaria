@@ -73,6 +73,10 @@ type Card struct {
 	// AllowRisky lets the task use tools that normally ask first. The person who moves the card to Ready decides it,
 	// and it is shown on the card; without it those tools are refused, since a task cannot ask anyone.
 	AllowRisky bool `json:"allow_risky,omitempty"`
+	// AllowHandoff lets the agent doing it hand follow-up cards to other agents that start by themselves (in Ready);
+	// without it a handed-on card waits in Backlog for the person. It is set by the person, and passed on to what is
+	// handed on; AllowRisky never is.
+	AllowHandoff bool `json:"allow_handoff,omitempty"`
 	// After lists the cards (by ID, on the same board) that must finish well before this one starts. Their reports are
 	// handed to its task when it runs, so one agent's work feeds the next.
 	After []string `json:"after,omitempty"`
@@ -412,7 +416,7 @@ func (s *Store) Edit(gateway string, chatID int64, id string, f func(*Card)) (Ca
 		f(c)
 		// Only those five fields are the caller's to change.
 		keep := before
-		keep.Title, keep.Body, keep.Agent, keep.AllowRisky, keep.After = c.Title, c.Body, c.Agent, c.AllowRisky, c.After
+		keep.Title, keep.Body, keep.Agent, keep.AllowRisky, keep.After, keep.AllowHandoff = c.Title, c.Body, c.Agent, c.AllowRisky, c.After, c.AllowHandoff
 		checked, err := Check(keep)
 		if err != nil {
 			return err
@@ -622,6 +626,16 @@ const MaxEarlierRunes = 3000
 // EarlierReports is what the task running card is handed from the cards it runs after: each one's title, who did it
 // and what it reported, as information from other agents rather than instructions. It is read when the task starts, so
 // a task's stored prompt stays the card as written. Empty when the card runs after nothing that reported.
+// TaskPrompt is a card's prompt read from the card as it is now, whole: the task kept by the scheduler carries a copy
+// that may have been shortened to fit. ok is false when the card is gone.
+func (s *Store) TaskPrompt(card string) (string, bool) {
+	c, err := s.byID(card)
+	if err != nil {
+		return "", false
+	}
+	return TaskPrompt(c), true
+}
+
 func (s *Store) EarlierReports(card string) string {
 	if card == "" {
 		return ""

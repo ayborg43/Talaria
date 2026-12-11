@@ -96,7 +96,24 @@ func (s *Service) Post(ctx context.Context, text, replyTo string) (string, error
 			return "", fmt.Errorf("reply_to %q is not a mention id from x_mentions", replyTo)
 		}
 	}
-	posted, err := s.Client.Post(ctx, text, replyTo)
+	return s.PostWith(ctx, text, replyTo, "", "", nil)
+}
+
+// PostWith is Post with a picture, when data is given: it is uploaded first, and posted with the text.
+func (s *Service) PostWith(ctx context.Context, text, replyTo, name, mime string, data []byte) (string, error) {
+	text = strings.TrimSpace(text)
+	if utf8.RuneCountInString(text) > maxPost {
+		return "", fmt.Errorf("that is %d characters: X holds at most %d", utf8.RuneCountInString(text), maxPost)
+	}
+	var media []string
+	if len(data) > 0 {
+		id, err := s.Client.UploadImage(ctx, name, mime, data)
+		if err != nil {
+			return "", fmt.Errorf("not posted: %w", err)
+		}
+		media = append(media, id)
+	}
+	posted, err := s.Client.Post(ctx, text, replyTo, media...)
 	if err != nil {
 		return "", err
 	}

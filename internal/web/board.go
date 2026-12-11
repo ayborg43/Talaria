@@ -107,6 +107,8 @@ func (s *Server) boardPost(w http.ResponseWriter, r *http.Request) {
 		Column     string  `json:"column"`
 		Agent      *string `json:"agent"`
 		AllowRisky *bool   `json:"allow_risky"`
+		// AllowHandoff lets the card's agent hand on follow-up cards that start by themselves.
+		AllowHandoff *bool `json:"allow_handoff"`
 		// After is the cards this one runs after; left out, an edit keeps them.
 		After *[]string `json:"after"`
 		// Project is the project whose board this is; empty is the web conversation's own.
@@ -152,7 +154,7 @@ func (s *Server) boardPost(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "a new card goes to backlog or ready")
 			return
 		}
-		card, err = s.Cards.Add("web", chat, kanban.Card{Title: str(in.Title), Body: str(in.Body), Column: col, Agent: agent(), AllowRisky: in.AllowRisky != nil && *in.AllowRisky, After: after()})
+		card, err = s.Cards.Add("web", chat, kanban.Card{Title: str(in.Title), Body: str(in.Body), Column: col, Agent: agent(), AllowRisky: in.AllowRisky != nil && *in.AllowRisky, AllowHandoff: in.AllowHandoff != nil && *in.AllowHandoff, After: after()})
 		if err == nil && card.Column == kanban.Ready {
 			s.boardKick()
 		}
@@ -169,6 +171,9 @@ func (s *Server) boardPost(w http.ResponseWriter, r *http.Request) {
 			}
 			if in.AllowRisky != nil {
 				c.AllowRisky = *in.AllowRisky
+			}
+			if in.AllowHandoff != nil {
+				c.AllowHandoff = *in.AllowHandoff
 			}
 			if in.After != nil {
 				c.After = after()

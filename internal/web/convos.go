@@ -1,9 +1,11 @@
 package web
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -36,10 +38,18 @@ type Convo struct {
 	// couple of letters, and Color one of the names in ChannelColors.
 	Purpose string `json:"purpose,omitempty"`
 	// Agent is the named agent (see package persona) this conversation is with, by its id.
-	Agent      string             `json:"agent,omitempty"`
-	Icon       string             `json:"icon,omitempty"`
-	Color      string             `json:"color,omitempty"`
-	UpdatedAt  time.Time          `json:"updated_at"`
+	Agent     string    `json:"agent,omitempty"`
+	Icon      string    `json:"icon,omitempty"`
+	Color     string    `json:"color,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+	// Count is how many messages it shows, kept with the list so the list need not read the conversation.
+	Count      int                `json:"count,omitempty"`
+	Display    []*Message         `json:"display,omitempty"`
+	Transcript []provider.Message `json:"transcript,omitempty"`
+}
+
+// convoBody is what one conversation holds, kept in a file of its own.
+type convoBody struct {
 	Display    []*Message         `json:"display,omitempty"`
 	Transcript []provider.Message `json:"transcript,omitempty"`
 }
@@ -63,26 +73,32 @@ type ConvoMeta struct {
 	Active   bool      `json:"active"`
 }
 
-// Convos keeps every conversation of the web chat, newest first, in one file
-// readable by the owner only: transcripts can hold secrets the model was
-// given. Everything is safe for use from many goroutines.
+// Convos keeps every conversation of the web chat, newest first, readable by the owner only: transcripts can hold
+// secrets the model was given. The list (names, dates, marks) is in one small file and kept in memory; what each
+// conversation holds is in a file of its own beside it, read only when it is opened or exported, and written only when
+// it changed. (All of it used to be held in memory and written to one file, whole, two seconds after every change.)
+// Everything is safe for use from many goroutines.
 type Convos struct {
 	path string
+	dir  string // where each conversation's own file is; "" keeps them in memory (no path)
 
-	mu     sync.Mutex
-	items  map[string]*Convo
-	order  []string // newest first
-	active string
-	main   string
-	seq    int64
+	mu      sync.Mutex
+	items   map[string]*Convo // the list: never what a conversation holds
+	order   []string          // newest first
+	active  string
+	main    string
+	seq     int64
+	mem     map[string]*convoBody // what conversations hold, when there is no file
+	written map[string][32]byte   // what each conversation's file was last written with, so an unchanged one is not written again
 }
 
 // OpenConvos reads the kept conversations, or starts empty when there are none.
 func OpenConvos(path string) (*Convos, error) {
-	c := &Convos{path: path, items: map[string]*Convo{}}
+	c := &Convos{path: path, items: map[string]*Convo{}, mem: map[string]*convoBody{}, written: map[string][32]byte{}}
 	if path == "" {
 		return c, nil
 	}
+	c.dir = strings.TrimSuffix(path, filepath.Ext(path))
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -99,9 +115,17 @@ func OpenConvos(path string) (*Convos, error) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return nil, fmt.Errorf("conversations file is not JSON: %w", err)
 	}
+	moved := false
 	for _, cv := range f.Convos {
-		if cv == nil || cv.ID == "" {
+		if cv == nil || cv.ID == "" || !safeID(cv.ID) {
 			continue
+		}
+		if len(cv.Display) > 0 || len(cv.Transcript) > 0 { // a file from before conversations had their own: moved out
+			cv.Count = len(cv.Display)
+			if err := c.writeBody(cv.ID, &convoBody{cv.Display, cv.Transcript}); err != nil {
+				return nil, fmt.Errorf("moving a conversation to its own file: %w", err)
+			}
+			cv.Display, cv.Transcript, moved = nil, nil, true
 		}
 		c.items[cv.ID] = cv
 		c.order = append(c.order, cv.ID)
@@ -120,7 +144,74 @@ func OpenConvos(path string) (*Convos, error) {
 	c.sortLocked()
 	c.main = f.Main
 	c.ensureMainLocked()
+	if moved {
+		c.saveLocked() // the list, now without what the conversations hold
+	}
 	return c, nil
+}
+
+// safeID is a conversation id fit to name a file: the store makes them as c1, c2 and so on.
+func safeID(id string) bool {
+	if id == "" || len(id) > 40 {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Convos) bodyPath(id string) string { return filepath.Join(c.dir, id+".json") }
+
+// readBody is what one conversation holds; an empty one when it holds nothing yet.
+func (c *Convos) readBody(id string) *convoBody {
+	if c.dir == "" {
+		if b := c.mem[id]; b != nil {
+			return b
+		}
+		return &convoBody{}
+	}
+	raw, err := os.ReadFile(c.bodyPath(id))
+	if err != nil {
+		return &convoBody{}
+	}
+	var b convoBody
+	if json.Unmarshal(raw, &b) != nil {
+		return &convoBody{}
+	}
+	return &b
+}
+
+// writeBody keeps what one conversation holds, unless it is what was written last.
+func (c *Convos) writeBody(id string, b *convoBody) error {
+	if c.dir == "" {
+		c.mem[id] = b
+		return nil
+	}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(raw)
+	if c.written[id] == sum {
+		return nil
+	}
+	if err := writeFile(c.bodyPath(id), raw); err != nil {
+		return err
+	}
+	c.written[id] = sum
+	return nil
+}
+
+// dropBody forgets what a removed conversation held.
+func (c *Convos) dropBody(id string) {
+	delete(c.mem, id)
+	delete(c.written, id)
+	if c.dir != "" {
+		os.Remove(c.bodyPath(id))
+	}
 }
 
 func (c *Convos) sortLocked() {
@@ -339,7 +430,7 @@ func (c *Convos) list(archived bool) []ConvoMeta {
 		if title == "" {
 			title = "New chat"
 		}
-		meta := ConvoMeta{ID: id, Title: title, Archived: cv.Archived, Main: id == c.main, Updated: cv.UpdatedAt, Messages: len(cv.Display), Active: id == c.active,
+		meta := ConvoMeta{ID: id, Title: title, Archived: cv.Archived, Main: id == c.main, Updated: cv.UpdatedAt, Messages: cv.Count, Active: id == c.active,
 			Purpose: cv.Purpose, Agent: cv.Agent, Icon: cv.Icon, Color: cv.Color}
 		if _, ok := c.items[cv.Parent]; ok {
 			meta.Side = c.titleLocked(cv.Parent)
@@ -427,6 +518,7 @@ func (c *Convos) Sweep(archiveBefore, deleteBefore time.Time, dry bool) SweepRes
 		for _, id := range drop {
 			delete(c.items, id)
 			c.order = without(c.order, id)
+			c.dropBody(id)
 		}
 		if res.Archived+res.Deleted > 0 {
 			c.saveLocked()
@@ -449,6 +541,7 @@ func (c *Convos) Delete(id string) (wasActive bool, err error) {
 	}
 	delete(c.items, id)
 	c.order = without(c.order, id)
+	c.dropBody(id)
 	if wasActive = id == c.active; wasActive {
 		c.active = c.main
 	}
@@ -471,10 +564,16 @@ func (c *Convos) Get(id string) (*Convo, bool) {
 	if !ok {
 		return nil, false
 	}
+	return c.withBodyLocked(cv), true
+}
+
+// withBodyLocked is a copy of a conversation with what it holds, read from its file.
+func (c *Convos) withBodyLocked(cv *Convo) *Convo {
 	out := *cv
-	out.Display = append([]*Message(nil), cv.Display...)
-	out.Transcript = append([]provider.Message(nil), cv.Transcript...)
-	return &out, true
+	b := c.readBody(cv.ID)
+	out.Display = append([]*Message(nil), b.Display...)
+	out.Transcript = append([]provider.Message(nil), b.Transcript...)
+	return &out
 }
 
 // New starts a blank conversation and shows it: whatever was open is already
@@ -504,10 +603,7 @@ func (c *Convos) Open(id string) (*Convo, bool) {
 	c.active = id
 	c.order = append([]string{id}, without(c.order, id)...)
 	c.saveLocked()
-	out := *cv
-	out.Display = append([]*Message(nil), cv.Display...)
-	out.Transcript = append([]provider.Message(nil), cv.Transcript...)
-	return &out, true
+	return c.withBodyLocked(cv), true
 }
 
 // Save keeps what the open conversation looks like and what its agent knows.
@@ -528,7 +624,10 @@ func (c *Convos) Save(id string, display []*Message, transcript []provider.Messa
 	if len(t) > maxConvoMessages {
 		t = t[len(t)-maxConvoMessages:]
 	}
-	cv.Display, cv.Transcript = d, t
+	if err := c.writeBody(id, &convoBody{d, t}); err != nil {
+		return // kept as it was: the next save tries again
+	}
+	cv.Count = len(d)
 	if cv.Title == "" {
 		for _, m := range d {
 			if m.Role == "user" && strings.TrimSpace(m.Text) != "" {
@@ -566,6 +665,7 @@ func (c *Convos) trimLocked() {
 			break
 		}
 		delete(c.items, c.order[drop])
+		c.dropBody(c.order[drop])
 		c.order = append(c.order[:drop], c.order[drop+1:]...)
 	}
 }
@@ -613,7 +713,7 @@ func (c *Convos) Sources() []export.Source {
 			continue
 		}
 		out = append(out, export.Source{ID: cv.ID, Title: cv.Title, Agent: cv.Agent, Archived: cv.Archived, Updated: cv.UpdatedAt,
-			Transcript: append([]provider.Message(nil), cv.Transcript...)})
+			Transcript: c.readBody(id).Transcript})
 	}
 	return out
 }

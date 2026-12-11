@@ -53,6 +53,8 @@ type Action struct {
 	Settled time.Time `json:"settled,omitzero"`
 	Post    string    `json:"post,omitempty"`     // for the page: a post's words, which the person may change before allowing it (not stored)
 	PostAdd string    `json:"post_add,omitempty"` // for the page: what goes out after them, which is not changed there (its link)
+	// PostImage is, for the page, the kept picture that goes with a post, by its file id.
+	PostImage string `json:"post_image,omitempty"`
 }
 
 const actionCols = `id, project, agent, who, card, tool, args, shown, why, flagged, at, status, result, settled`

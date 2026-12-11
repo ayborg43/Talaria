@@ -2,12 +2,14 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	"talaria/internal/provider"
+	"talaria/internal/tool"
 )
 
 // compactFake answers a request to write notes (recognised by its system prompt) with a fixed note, and anything else
@@ -224,4 +226,56 @@ func TestSummarizingCanBeOffAndARestoreForgetsTheSummary(t *testing.T) {
 			t.Fatal("a summary of a conversation that was replaced is still being sent")
 		}
 	}
+}
+
+// toolLoop is a model that calls a tool steps times, each result being size characters, and then answers.
+type toolLoop struct {
+	compactFake
+	steps int
+}
+
+func (f *toolLoop) Chat(ctx context.Context, req provider.Request) (provider.Message, error) {
+	if len(req.Messages) > 0 && strings.HasPrefix(req.Messages[0].Content, "You condense") {
+		return f.compactFake.Chat(ctx, req)
+	}
+	f.seen = append(f.seen, append([]provider.Message(nil), req.Messages...))
+	if f.steps == 0 {
+		return provider.Message{Role: provider.RoleAssistant, Content: "finished"}, nil
+	}
+	f.steps--
+	return provider.Message{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{ID: fmt.Sprint("c", f.steps), Name: "read_file", Arguments: `{"path":"x"}`}}}, nil
+}
+
+// One request followed by many tool steps is shortened too, and the request is still sent word for word.
+func TestALongTaskWithManyToolStepsIsSummarizedAndKeepsItsRequest(t *testing.T) {
+	f := &toolLoop{steps: 30}
+	a := compactAgent(f, 20_000)
+	a.Tools.Register(toolStub("read_file", strings.Repeat("r", 3_000)))
+	ask := "Go through every file and list the TODOs " + strings.Repeat("please ", 5)
+	if _, err := a.Run(context.Background(), ask); err != nil {
+		t.Fatal(err)
+	}
+	if f.summaries == 0 {
+		t.Fatal("a long task was never summarized")
+	}
+	last := f.seen[len(f.seen)-1]
+	if sizeOf(last) > 2*20_000 {
+		t.Fatalf("what was sent kept growing: %d characters", sizeOf(last))
+	}
+	note := last[1]
+	if note.Role != provider.RoleUser || !strings.HasPrefix(note.Content, summaryNote) || !strings.HasSuffix(note.Content, askNote+ask) {
+		t.Fatalf("the note and the request word for word: %q", note.Content)
+	}
+	for i, m := range last[2:] {
+		if m.Role == provider.RoleTool && (i == 0 || last[2+i-1].Role != provider.RoleAssistant && last[2+i-1].Role != provider.RoleTool) {
+			t.Fatalf("a tool answer was sent without its call at %d", i)
+		}
+	}
+	if got := a.Transcript(); got[0].Content != ask || len(got) != 1+2*30+1 {
+		t.Fatalf("the stored conversation stays whole: %d messages", len(got))
+	}
+}
+
+func toolStub(name, result string) tool.Tool {
+	return tool.Tool{Name: name, Schema: []byte(`{"type":"object"}`), Run: func(context.Context, json.RawMessage) (string, error) { return result, nil }}
 }

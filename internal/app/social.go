@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -21,12 +22,26 @@ const postTimeout = 8 * time.Minute
 // the browser of env, when there is one.
 func (rt *Runtime) offerSocial(ag *agent.Agent, mgr *browser.Manager, owner string) {
 	o := social.Options{Extra: rt.cfg.SocialSites}
+	if st := rt.cfg.Files; st != nil {
+		o.Picture = func(id string) (social.Picture, error) {
+			f, data, err := st.Open(id)
+			if err != nil {
+				return social.Picture{}, err
+			}
+			return social.Picture{Name: f.Name, MIME: f.MIME, Data: data}, nil
+		}
+	}
 	if xs := rt.cfg.X; xs != nil {
-		o.X = func(ctx context.Context, text string) (string, error) { return xs.Post(ctx, text, "") }
+		o.X = func(ctx context.Context, text string, pic *social.Picture) (string, error) {
+			if pic == nil {
+				return xs.Post(ctx, text, "")
+			}
+			return xs.PostWith(ctx, text, "", pic.Name, pic.MIME, pic.Data)
+		}
 	}
 	if mgr != nil {
-		o.Browser = func(ctx context.Context, p social.Post) (string, error) {
-			return postWithBrowser(ctx, ag, mgr, owner+"-post", p, rt.cfg.SocialSites)
+		o.Browser = func(ctx context.Context, p social.Post, pic *social.Picture) (string, error) {
+			return postWithBrowser(ctx, ag, mgr, owner+"-post", p, pic, rt.cfg.SocialSites)
 		}
 	}
 	social.Register(ag.Tools, o)
@@ -36,10 +51,13 @@ func (rt *Runtime) offerSocial(ag *agent.Agent, mgr *browser.Manager, owner stri
 // browser tools and nothing else, and is held to the post: on the post's site it may click and press, and type only
 // the post's own words; on any other social site it may do nothing. It runs on the agent's model and spends from the
 // same budget, and what it does is in the same record.
-func postWithBrowser(ctx context.Context, parent *agent.Agent, mgr *browser.Manager, owner string, p social.Post, extra []string) (string, error) {
+func postWithBrowser(ctx context.Context, parent *agent.Agent, mgr *browser.Manager, owner string, p social.Post, pic *social.Picture, extra []string) (string, error) {
 	tools := tool.NewRegistry()
 	browser.Register(tools, mgr, owner)
 	defer mgr.CloseOwner(owner)
+	if pic != nil {
+		registerAttach(tools, p.Site, *pic, func() *browser.Page { return mgr.Peek(owner) })
+	}
 	page := func() string {
 		if pg := mgr.Peek(owner); pg != nil {
 			_, url, _ := pg.Element(0)
@@ -140,4 +158,28 @@ func (g postGate) Record(e tool.Entry) {
 	if g.parent != nil {
 		g.parent.Record(e)
 	}
+}
+
+// registerAttach gives a post's browser run the one way it has to add a file: the post's own picture, and only on the
+// post's own site. It cannot name another file.
+func registerAttach(tools *tool.Registry, site string, pic social.Picture, page func() *browser.Page) {
+	tools.Register(tool.Tool{
+		Name:        social.AttachTool,
+		Description: "Attach the post's picture (" + pic.Name + ") to the post being written. ref: the photo or media button, or the file input; leave it out to use the page's own file input.",
+		Schema:      json.RawMessage(`{"type":"object","properties":{"ref":{"type":"integer","description":"the photo or media button or file input, from the snapshot"}}}`),
+		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
+			var a struct {
+				Ref int `json:"ref"`
+			}
+			json.Unmarshal(raw, &a)
+			pg := page()
+			if pg == nil {
+				return "", errors.New("no page is open: open the site and its post box first")
+			}
+			if err := pg.AttachFile(ctx, a.Ref, pic.Name, pic.MIME, pic.Data, site); err != nil {
+				return "", err
+			}
+			return "Attached " + pic.Name + ". Take a snapshot to check it shows in the post before publishing.", nil
+		},
+	})
 }

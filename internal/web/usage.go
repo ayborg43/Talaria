@@ -147,7 +147,7 @@ func (s *Server) usageLimitsPost(w http.ResponseWriter, r *http.Request) {
 		}
 		return *v
 	}
-	s.Cfg.Limits.SpendPerDay, s.Cfg.Limits.SpendPerMonth = val(in.Day), val(in.Month)
+	s.Cfg.SetSpendLimits(val(in.Day), val(in.Month))
 	if !s.writeConfig(w) {
 		return
 	}

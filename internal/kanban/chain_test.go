@@ -1,10 +1,13 @@
 package kanban
 
 import (
+	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"talaria/internal/cron"
+	"talaria/internal/tool"
 )
 
 // finish runs card c's task to its end, as the scheduler would.
@@ -271,5 +274,56 @@ func TestRoomHoldsAChatsCards(t *testing.T) {
 	r.d.Sweep("web", r.ctl)
 	if r.column(t, b.ID).Column != Running {
 		t.Fatal("the card did not start once there was room")
+	}
+}
+
+// A card's task hands follow-up work to another agent: it runs after the card and waits in Backlog unless the person
+// let the card hand on work; it never may act freely, and a card hands on at most MaxHandoffs.
+func TestACardsAgentHandsOnWorkWithinItsLimits(t *testing.T) {
+	r := newRig(t, "Researcher", "Writer")
+	here := mustAdd(t, r.cards, Card{Title: "Research", Column: Backlog, Agent: "Researcher", AllowRisky: true})
+	kicked := 0
+	b := Binding{Store: r.cards, Gateway: "web", ChatID: 1, Agents: func() []string { return []string{"Researcher", "Writer"} }, Card: here.ID, Kick: func() { kicked++ }}
+	reg := tool.NewRegistry()
+	RegisterTools(reg, b)
+	tl, ok := reg.Get("card_handoff")
+	if !ok {
+		t.Fatal("a card's task has card_handoff")
+	}
+	run := func(to string) (string, error) {
+		raw, _ := json.Marshal(map[string]string{"to": to, "title": "Write it up", "detail": "From the research"})
+		return tl.Run(context.Background(), raw)
+	}
+	if _, err := run("Nobody"); err == nil {
+		t.Fatal("only a known agent")
+	}
+	if _, err := run("writer"); err != nil {
+		t.Fatal(err)
+	}
+	board, _ := r.cards.Board("web", 1)
+	var got Card
+	for _, c := range board {
+		if c.From == here.ID {
+			got = c
+		}
+	}
+	if got.Column != Backlog || got.Agent != "Writer" || got.AllowRisky || len(got.After) != 1 || got.After[0] != here.ID || got.By != "Researcher" || kicked != 0 {
+		t.Fatalf("handed-on card: %+v", got)
+	}
+	r.cards.Edit("web", 1, here.ID, func(c *Card) { c.AllowHandoff = true })
+	if _, err := run("Writer"); err != nil {
+		t.Fatal(err)
+	}
+	if kicked != 1 {
+		t.Fatal("a card allowed to hand on starts what it hands on")
+	}
+	run("Writer")
+	if _, err := run("Writer"); err == nil {
+		t.Fatalf("at most %d per card", MaxHandoffs)
+	}
+	plain := tool.NewRegistry()
+	RegisterTools(plain, Binding{Store: r.cards, Gateway: "web", ChatID: 1})
+	if _, ok := plain.Get("card_handoff"); ok {
+		t.Fatal("only a card's task hands on work")
 	}
 }

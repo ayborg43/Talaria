@@ -34,6 +34,7 @@ import (
 	"talaria/internal/gateway/chat"
 	"talaria/internal/gateway/discord"
 	"talaria/internal/gateway/slack"
+	"talaria/internal/gateway/teams"
 	"talaria/internal/gateway/telegram"
 	"talaria/internal/gateway/whatsapp"
 	"talaria/internal/guard"
@@ -207,7 +208,14 @@ func runGateway(c *cli) error {
 	tgToken, dcToken := c.cfg.TelegramToken(c.getenv), c.cfg.DiscordToken(c.getenv)
 	slBot, slApp := c.cfg.SlackToken(c.getenv), c.cfg.SlackAppToken(c.getenv)
 	waToken := c.cfg.WhatsAppToken(c.getenv)
+	tmID, tmPassword, tmTenant := c.cfg.TeamsApp(c.getenv)
 	webSet, webProblems, webOn := webConfig(c.getenv)
+	if (tmID == "") != (tmPassword == "") {
+		return errors.New("Teams needs both TALARIA_TEAMS_APP_ID (the Azure Bot's Microsoft App ID) and TALARIA_TEAMS_APP_PASSWORD (a client secret of that app)")
+	}
+	if tmID != "" && !webOn {
+		return errors.New("Teams also needs the web app (TALARIA_WEB_PASSWORD), because Microsoft delivers messages by calling it on a public https address")
+	}
 	if tgToken == "" && dcToken == "" && slBot == "" && slApp == "" && waToken == "" && !webOn {
 		return errors.New("set TALARIA_TELEGRAM_TOKEN to the token from @BotFather, TALARIA_DISCORD_TOKEN to a Discord bot's token, " +
 			"TALARIA_SLACK_TOKEN and TALARIA_SLACK_APP_TOKEN for Slack, TALARIA_WHATSAPP_TOKEN for WhatsApp, " +
@@ -234,7 +242,7 @@ func runGateway(c *cli) error {
 		envDesc = c.env.Describe()
 	}
 	var pool *execenv.Pool
-	if len(c.cfg.Telegram.Environments) > 0 || len(c.cfg.Discord.Environments) > 0 || len(c.cfg.Slack.Environments) > 0 || len(c.cfg.WhatsApp.Environments) > 0 {
+	if len(c.cfg.Telegram.Environments) > 0 || len(c.cfg.Discord.Environments) > 0 || len(c.cfg.Slack.Environments) > 0 || len(c.cfg.WhatsApp.Environments) > 0 || len(c.cfg.Teams.Environments) > 0 {
 		pool = gatewayPool(c.cfg, c.defEnv, c.env, buildFence(c.cfg, config.Path(c.home, c.getenv), c.home), c.getenv, c.log)
 		defer pool.Close() // stops every environment the chats started, and the default one too
 	}
@@ -660,6 +668,53 @@ func runGateway(c *cli) error {
 		services = append(services, s)
 	}
 
+	// tmHandler is the messaging endpoint Microsoft calls with Teams messages. It is served by the web app, below.
+	var tmHandler http.Handler
+	if tmID != "" {
+		ids := c.cfg.Teams.AllowedUsers
+		if v := c.getenv("TALARIA_TEAMS_ALLOWED_USERS"); v != "" {
+			ids = []string{v}
+		}
+		allowed, err := teams.UsersFrom(ids)
+		if err != nil {
+			return fmt.Errorf("teams.allowed_users: %w", err)
+		}
+		tokens := &teams.Tokens{AppID: tmID, Password: tmPassword, Tenant: tmTenant}
+		if _, err := tokens.Token(ctx); err != nil {
+			return fmt.Errorf("teams: %w", err)
+		}
+		if len(allowed) == 0 {
+			logf("teams: setup mode: TALARIA_TEAMS_ALLOWED_USERS is empty, so the agent is disabled.")
+			logf("teams: write /whoami to the bot in Teams to get your object ID, then restart with it set.")
+		} else {
+			logf("teams: serving %d allowed user(s), default profile %s (%s), streaming %s", len(allowed), c.res.Name, c.res.Model, onOff(c.cfg.Teams.StreamReplies()))
+			sharedWarning(len(allowed), func(m string) { logf("teams: %s", m) })
+		}
+		logf("teams: the bot's messaging endpoint is %s%s", orNotSet(webSet.PublicURL), teamsPath)
+
+		s := &service{name: "teams", allowed: allowed, markdown: true}
+		s.envs = gatewayEnvironments(c.cfg, c.cfg.Teams.Environments, c.defEnv, pool, c.rt.UseEnvironment)
+		g := &teams.Gateway{
+			API: &teams.API{Tokens: tokens}, Verifier: &teams.Verifier{AppID: tmID}, Allowed: allowed, Logf: logf,
+			RefsPath:          filepath.Join(c.home, "teams_refs.json"),
+			MessagesPerMinute: c.cfg.Limits.Messages(), Stream: c.cfg.Teams.StreamReplies(), Environment: envDesc, Environments: s.envs, Backends: backends,
+			Agents:     savedPersonas,
+			Prefs:      &chat.FilePrefs{Path: filepath.Join(c.home, "teams_chats.json")},
+			OutboxPath: filepath.Join(c.home, "outbox_teams.json"),
+		}
+		if !c.yolo {
+			g.HeldPath, g.Destructive = filepath.Join(c.home, "held_teams.json"), c.rt.AsksOnlyToDestroy()
+		}
+		if gd := c.rt.Guard(); gd != nil {
+			g.Permissions = guard.ChatPermissions{G: gd, Gateway: s.name}
+		}
+		g.NewAgent = newAgent(s, teamsNote, g.Selection)
+		s.run, s.send, s.selection = g.Run, g.Send, g.Selection
+		g.Commands, g.OnUserMessage, g.StopBackground = attach(s, logf)
+		tmHandler = g.Handler()
+		services = append(services, s)
+	}
+
 	if webOn {
 		allowed := map[int64]bool{web.UserID: true}
 		webHub = &web.Hub{Path: filepath.Join(c.home, "web_log.json"), Served: c.health.ServedBy}
@@ -719,8 +774,14 @@ func runGateway(c *cli) error {
 			Agents:       agents,
 			Routines:     routines,
 		}
-		if waHandler != nil {
-			srv.Public = map[string]http.Handler{whatsAppPath: waHandler}
+		if waHandler != nil || tmHandler != nil {
+			srv.Public = map[string]http.Handler{}
+			if waHandler != nil {
+				srv.Public[whatsAppPath] = waHandler
+			}
+			if tmHandler != nil {
+				srv.Public[teamsPath] = tmHandler
+			}
 		}
 		// The memory review runs on the web server's own clock and from Settings, on the cheap model routine work uses.
 		reviewer := newMemoryReviewer(c.rt, backends, c.cfg.RoutineProfileName, logf)
@@ -982,6 +1043,9 @@ func permissionsLabel(rt *app.Runtime) string {
 	}
 	return config.PermissionsStrict
 }
+
+// teamsPath is where the web app serves the messaging endpoint Microsoft calls with Teams messages.
+const teamsPath = "/teams/messages"
 
 // whatsAppPath is where the web app serves the webhook Meta calls with WhatsApp messages.
 const whatsAppPath = "/whatsapp/webhook"

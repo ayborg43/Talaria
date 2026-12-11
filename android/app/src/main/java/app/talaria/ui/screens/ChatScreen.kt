@@ -489,6 +489,12 @@ private fun ReplyRow(m: Message, repo: Repo, latest: Boolean, onError: (String) 
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CopyRow(m.text)
+            val reading by app.talaria.voice.ReadAloud.reading.collectAsState()
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val on = reading == m.id.toString()
+            IconButton(onClick = { haptics.tick(); app.talaria.voice.ReadAloud.toggle(ctx, m.id.toString(), m.text) }, Modifier.size(40.dp).offset(x = (-14).dp)) {
+                Icon(if (on) Ti.Stop else Ti.Speaker, if (on) "Stop reading" else "Read aloud", Modifier.size(18.dp), tint = if (on) x.brassText else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (m.profile.isNotBlank()) {
                 for ((v, icon, label) in listOf(Triple("up", Ti.ThumbUp, "Good answer"), Triple("down", Ti.ThumbDown, "Poor answer"))) {
                     val on = m.vote == v

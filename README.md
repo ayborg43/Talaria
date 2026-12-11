@@ -92,7 +92,7 @@ setups and switch between them, create a config file:
 - **Telegram and Discord:** `allowed_users`, `token_env` and `stream` can live in the `telegram` and `discord` sections;
   `TALARIA_TELEGRAM_TOKEN` / `TALARIA_TELEGRAM_ALLOWED_USERS` and `TALARIA_DISCORD_TOKEN` / `TALARIA_DISCORD_ALLOWED_USERS`
   override the first two. Discord user IDs may be written as strings (as Discord shows them, and safest) or numbers.
-- **Slack and WhatsApp** have their own sections (`slack`, `whatsapp`) and variables, described under their headings below: Slack
+- **Slack, WhatsApp and Teams** have their own sections (`slack`, `whatsapp`, `teams`) and variables, described under their headings below: Slack
   member IDs are written as strings (`U01ABCDEF2G`), WhatsApp numbers as strings or numbers with the country code.
 - The file is JSON and strict: an unknown field is an error, so a typo cannot silently do nothing.
   Its location is `~/.talaria/config.json`, or `$TALARIA_CONFIG`.
@@ -566,6 +566,29 @@ How it differs from the others:
   pre-approved template), so a scheduled reminder to a chat that has been quiet longer is refused by Meta, and the log says why.
 - Files are sent as documents (up to 25 MB). Markdown is converted to WhatsApp's markup. `whatsapp.environments` lists
   the environments chats may use; choices are saved in `~/.talaria/whatsapp_chats.json`. `TALARIA_WHATSAPP_API_BASE` points at a test double.
+
+## Microsoft Teams
+
+Talk to Talaria in a one-to-one Teams chat, through the **Bot Framework**. Like WhatsApp it is *called*: Microsoft posts
+each message to the web app's public https address, so it needs the web app and `TALARIA_WEB_PUBLIC_URL`.
+
+1. In the Azure portal create an **Azure Bot** (single- or multi-tenant), and under *Configuration* set the messaging
+   endpoint to `https://<your address>/teams/messages`. Note its **Microsoft App ID**, and make a **client secret** for that
+   app (*Manage Password*). Under *Channels* turn on **Microsoft Teams**.
+2. Set `TALARIA_TEAMS_APP_ID` and `TALARIA_TEAMS_APP_PASSWORD`, and `TALARIA_TEAMS_TENANT_ID` for a single-tenant app.
+3. Add the bot to Teams: in the Teams Developer Portal make an app with a bot that uses that App ID (personal scope), and
+   install it for yourself (or ask your Teams admin to allow it).
+4. Start Talaria, write `/whoami` to the bot, and set `TALARIA_TEAMS_ALLOWED_USERS` to the object ID it gives you
+   (or `teams.allowed_users` in the config file). Restart.
+
+- **Every call is checked.** A call is read only if it carries a token the Bot Framework signed with one of its published
+  keys, for this app, still valid and naming the same service address; replies go only to Microsoft's own service
+  addresses, with the app's token. Group chats and channels are ignored: only one-to-one chats are served.
+- **Replies stream** by editing the message as it is written (`teams.stream: false` turns that off). Approvals and choices
+  are cards with buttons; the answer comes as a new message. Talaria reads text only.
+- Talaria can write first (a scheduled reminder) only to someone who has written to the bot before; those chats are kept
+  in `~/.talaria/teams_refs.json`. Files are not sent in Teams; share the link instead.
+- Not yet tried against a real Azure Bot or Teams tenant: the tests use a stand-in for Microsoft's services.
 
 ## Permissions, the activity log and secrets
 

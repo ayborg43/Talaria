@@ -2664,6 +2664,8 @@ function boardCard(c) {
   if (c.proposed) chips.push(h('span', { class: 'kchip warn', title: 'Part of a plan waiting for your approval: approve it on the project’s Today, or Start it', text: 'proposed' }));
   if (c.by) chips.push(h('span', { class: 'kchip quiet', title: c.from ? 'Handed on by ' + c.by + ' from another card' : 'Planned for them by ' + c.by + ', the lead', text: 'from ' + c.by }));
   if (c.allow_risky) chips.push(h('span', { class: 'kchip warn', title: 'Its task may use tools that normally ask you first', text: 'may act freely' }));
+  if (c.allow_handoff) chips.push(h('span', { class: 'kchip', title: 'Work its agent hands on starts by itself', text: 'may hand on' }));
+  if (c.by && c.from) chips.push(h('span', { class: 'kchip', title: 'Handed on by ' + c.by, text: 'from ' + c.by }));
   if (c.status) chips.push(h('span', { class: 'kchip ' + (c.status === 'failed' || c.status === 'blocked' ? 'bad' : 'quiet'), text: { failed: 'failed', cancelled: 'stopped', lost: 'lost', blocked: 'blocked' }[c.status] || c.status }));
   const before = boardBefore(c);
   if (before.length) chips.push(h('span', { class: 'kchip quiet', title: 'Runs after ' + before.map((o) => '“' + o.title + '”').join(', ') + ', and is handed what they reported', text: 'after ' + (before.length === 1 ? boardLine(before[0].title, 28) : before.length + ' cards') }));
@@ -2726,7 +2728,8 @@ function openCardForm(c, hint) {
   const text = h('textarea', { maxlength: '4000', rows: '6', placeholder: 'The detail. The task has no memory of any chat, so say everything it needs: names, places, what a good answer looks like.' });
   const who = boardAgentSelect(c.agent);
   const risky = h('input', { type: 'checkbox' });
-  title.value = c.title; text.value = c.body || ''; risky.checked = !!c.allow_risky;
+  const handoff = h('input', { type: 'checkbox' });
+  title.value = c.title; text.value = c.body || ''; risky.checked = !!c.allow_risky; handoff.checked = !!c.allow_handoff;
   const picks = new Set(c.after || []);
   const choices = boardAfterChoices(c);
   const afterBoxes = choices.map((o) => {
@@ -2738,8 +2741,8 @@ function openCardForm(c, hint) {
     });
     return h('label', { class: 'check' }, box, ' ' + o.title, h('small', { text: ' · ' + (BOARD_NAMES[o.column] || o.column) + ' · ' + boardAgentLabel(o.agent) }));
   });
-  if (running) for (const el of [title, text, who, risky]) el.disabled = true;
-  const edits = () => ({ id: c.id, title: title.value, body: text.value, agent: who.value, allow_risky: risky.checked, after: [...picks] });
+  if (running) for (const el of [title, text, who, risky, handoff]) el.disabled = true;
+  const edits = () => ({ id: c.id, title: title.value, body: text.value, agent: who.value, allow_risky: risky.checked, allow_handoff: handoff.checked, after: [...picks] });
   const save = async (after) => {
     const d = await boardAct({ action: 'edit', ...edits() });
     if (d && after) after(); else if (d) { toast('Saved.'); closePanel(); }
@@ -2772,6 +2775,7 @@ function openCardForm(c, hint) {
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Detail' }), text),
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Who does it' }), who),
     h('label', { class: 'check' }, risky, ' Let its task use tools that normally ask you first (send, change, delete). It cannot ask you while it works.'),
+    h('label', { class: 'check' }, handoff, ' Let its agent hand follow-up work to other agents that starts by itself. Otherwise what it hands on waits in the backlog for you. What is handed on never may act freely.'),
     afterBoxes.length ? h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Runs after' }),
       h('div', { class: 'field-note', text: 'It waits until these have finished, and its task is handed what they reported. If one of them fails, it does not start. Starting this card also starts those still in the backlog.' }),
       h('div', { class: 'after-list' }, afterBoxes)) : null,
@@ -3445,6 +3449,8 @@ function needsYouCards(pg) {
       post ? h('div', { class: 'field-note', text: head + ' You can change it here first: it goes out exactly as you leave it.' }) : h('pre', { class: 'action-shown', text: a.shown }),
       post,
       post && a.post_add ? h('div', { class: 'muted', text: 'Then, on a line of its own: ' + a.post_add }) : null,
+      post && a.post_image ? h('div', { class: 'muted', text: ((a.shown || '').split('\n').find(l => l.startsWith('With the picture:')) || 'With a picture') + ' (it goes with the post as it is)' }) : null,
+      post && a.post_image ? h('img', { class: 'post-pic', src: '/api/files/' + encodeURIComponent(a.post_image), alt: 'the picture that goes with the post' }) : null,
       a.why ? h('div', { class: 'muted', text: a.why }) : null,
       h('div', { class: 'btn-row' },
         h('button', { class: 'btn small primary', type: 'button', text: post ? 'Allow and post' : 'Allow', onclick: () => {
