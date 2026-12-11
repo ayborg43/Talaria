@@ -222,6 +222,7 @@ fun Root(
                 "cost" -> app.talaria.ui.screens.CostScreen(repo, onBack = { extra = "" })
                 "digest" -> app.talaria.ui.screens.DigestScreen(repo, onBack = { extra = "" })
                 "retention" -> app.talaria.ui.screens.RetentionScreen(repo, onBack = { extra = "" })
+                "vault" -> app.talaria.ui.screens.VaultScreen(repo, onBack = { extra = "" })
                 // keyed by what was shared, so a second file shared while this is open replaces the first
                 "import" -> androidx.compose.runtime.key(importSeed) { app.talaria.ui.screens.AgentImportScreen(repo, importSeed, onBack = { extra = "" }, onAdded = { extra = ""; tab = Tab.Tasks.ordinal; tasksTab = 2 }) }
             }

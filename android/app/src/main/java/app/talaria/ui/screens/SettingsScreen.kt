@@ -187,6 +187,8 @@ private fun SettingsHome(activity: AppCompatActivity, repo: Repo, modifier: Modi
                         ToggleRow("Pause everything", "Stops goals, watches and scheduled jobs from starting anything until you resume.", paused) { v -> scope.launch { try { repo.setPaused(v); error = null } catch (e: Exception) { error = e.message } } }
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         LinkRow("What it asks first", "Choose what it may do on its own, and what it must ask about.", onClick = { onOpen("rules") })
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        LinkRow("Saved logins", "Website logins and keys the agent may sign in with, only on their own sites and asking you each time.", onClick = { onOpenScreen("vault") })
                     }
                 }
 
