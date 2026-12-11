@@ -36,6 +36,10 @@ type Tool struct {
 	// removes files, a click on a social site). A user who asks to be asked only about those reads them here.
 	Risk    Risk
 	RiskFor func(args json.RawMessage) Risk
+	// Check, if set, says why a call cannot work (an empty task, a name that matches nothing) before anyone is
+	// asked about it: a call that would only fail is refused at once, so the user is never asked to allow it and
+	// allowing it later cannot run it. It must be quick and must not change anything.
+	Check func(args json.RawMessage) error
 	Run     func(ctx context.Context, args json.RawMessage) (string, error)
 	// RunRich, if set, is used instead of Run, for a tool whose result has pictures.
 	RunRich func(ctx context.Context, args json.RawMessage) (Result, error)

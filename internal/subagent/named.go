@@ -24,10 +24,24 @@ func (p *Pool) namedAgents() []Named {
 	return p.Named()
 }
 
-// agentNamed finds the saved agent a task is handed to; nil and no error when none was asked for.
+// isSaved says whether one of the user's saved agents has that name.
+func (p *Pool) isSaved(name string) bool {
+	for _, n := range p.namedAgents() {
+		if strings.EqualFold(n.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// agentNamed finds the saved agent a task is handed to; nil and no error when none was asked for. "main" is
+// Talaria itself, as it is for a scheduled job: an ordinary subagent, not a saved agent of that name.
 func (p *Pool) agentNamed(name string) (*Named, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
+		return nil, nil
+	}
+	if strings.EqualFold(name, "main") && !p.isSaved(name) { // a saved agent called Main is still that agent
 		return nil, nil
 	}
 	var names []string

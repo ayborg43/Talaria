@@ -194,3 +194,34 @@ func TestASubagentCannotCreateAgents(t *testing.T) {
 		t.Fatal("a helper could suggest agents, and the team could grow from inside a task")
 	}
 }
+
+// "main" is Talaria itself, as for a scheduled job: an ordinary subagent, unless a saved agent has that name. A
+// delegation that cannot work (an unknown agent or model, no task) is refused by its check, before anyone is asked.
+func TestMainMeansAnOrdinarySubagent_AndABrokenDelegationIsCaughtBeforeApproval(t *testing.T) {
+	pool := NewPool(Limits{})
+	pool.Named = func() []Named { return []Named{{Name: "Alpha"}} }
+	parent := newParent(chatFunc(func(context.Context, provider.Request) (provider.Message, error) { return text("x"), nil }), pool)
+	if n, err := pool.agentNamed("Main"); err != nil || n != nil {
+		t.Fatalf("main: %v %v", n, err)
+	}
+	tl, _ := parent.Tools.Get("delegate")
+	if tl.Check == nil {
+		t.Fatal("delegate has no check")
+	}
+	for args, bad := range map[string]bool{
+		`{"task":"look into it","agent":"main"}`:  false,
+		`{"task":"look into it","agent":"Alpha"}`: false,
+		`{"task":"look into it"}`:                 false,
+		`{"task":"look into it","agent":"Kai"}`:   true,
+		`{"task":"  ","agent":"Alpha"}`:           true,
+		`{"task":"look","model":"no-such"}`:       true,
+	} {
+		if err := tl.Check(json.RawMessage(args)); (err != nil) != bad {
+			t.Errorf("%s: %v", args, err)
+		}
+	}
+	pool.Named = func() []Named { return []Named{{Name: "Main", Instructions: "mine"}} }
+	if n, _ := pool.agentNamed("main"); n == nil || n.Name != "Main" {
+		t.Errorf("a saved agent called Main is that agent: %v", n)
+	}
+}

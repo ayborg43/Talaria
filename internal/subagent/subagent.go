@@ -155,6 +155,26 @@ func (p *Pool) Register(parent *agent.Agent, background func() string) {
 		// slate: a conversation that has read outside content must not be able to wash it through one.
 		Untrusted: true,
 		Egress:    tool.Always,
+		// The task, the saved agent and the model are checked before the call is put to the user, so a call
+		// that could only fail is never waiting for their approval.
+		Check: func(raw json.RawMessage) error {
+			var a struct{ Task, Model, Agent string }
+			if err := json.Unmarshal(raw, &a); err != nil {
+				return err
+			}
+			if strings.TrimSpace(a.Task) == "" {
+				return errors.New("task is empty: say what the subagent should do")
+			}
+			named, err := p.agentNamed(a.Agent)
+			if err != nil {
+				return err
+			}
+			if m := strings.TrimSpace(a.Model); m != "" && (named == nil || m != named.Profile) && !p.hasHelper(m) {
+				_, _, err := p.modelFor(parent, m)
+				return err
+			}
+			return nil
+		},
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var a struct{ Task, Name, Model, Agent, Handoff string }
 			if err := json.Unmarshal(raw, &a); err != nil {
@@ -163,6 +183,16 @@ func (p *Pool) Register(parent *agent.Agent, background func() string) {
 			return p.run(ctx, parent, background, a.Task, a.Name, a.Model, a.Agent, a.Handoff)
 		},
 	})
+}
+
+// hasHelper says whether a model of that name is offered, without opening it.
+func (p *Pool) hasHelper(name string) bool {
+	for _, h := range p.helpers() {
+		if h.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Pool) helpers() []Helper {

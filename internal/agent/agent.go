@@ -679,6 +679,12 @@ func (a *Agent) executeAs(ctx context.Context, call provider.ToolCall, approved 
 	if t.LogArgs != nil {
 		entry.Args = t.LogArgs([]byte(call.Arguments))
 	}
+	if t.Check != nil { // a call that cannot work is refused before it is put to anyone
+		if err := t.Check(json.RawMessage(call.Arguments)); err != nil {
+			entry.Via, entry.Status = "check", "error"
+			return execResult{text: a.scrub("error: " + err.Error())}
+		}
+	}
 	entry.Acts = acts(t, call.Name, json.RawMessage(call.Arguments))
 	needs := t.NeedsApproval || (t.NeedsApprovalFor != nil && t.NeedsApprovalFor(json.RawMessage(call.Arguments)))
 	if a.ReadOnly && needs {
