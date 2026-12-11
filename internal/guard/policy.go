@@ -50,7 +50,7 @@ var knownTools = map[string]bool{
 	"files_make_dashboard": true, "files_make_doc": true, "files_make_page": true, "files_make_slides": true, "files_read": true, "files_view": true,
 	"files_send": true, "pdf_form_fill": true, "pdf_form_inspect": true,
 	"finance_import": true,
-	"git_clone":      true, "git_status": true, "git_diff": true, "git_write": true, "git_commit": true, "git_pr": true,
+	"git_clone":      true, "git_status": true, "git_diff": true, "git_write": true, "git_commit": true, "git_pr": true, "git_signin": true,
 	"geo_lookup": true, "geo_reverse": true, "geo_route": true, "geo_places": true,
 	"goal_create": true, "goal_get": true, "goal_list": true, "goal_update": true,
 	"idea_accept": true, "idea_add": true, "idea_dismiss": true, "idea_edit": true, "idea_list": true,

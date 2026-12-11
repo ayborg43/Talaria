@@ -1765,8 +1765,14 @@ An agent can work on a code repository and propose its changes as a pull request
   later never pushes a different one.
 - In a project's folder `git_write` and `git_commit` run without asking, as git can put any of it back and nothing leaves the computer until
   `git_pr`; elsewhere `git_write` asks as `write_file` does. A file that runs by itself (a dotfile, a CI workflow) asks everywhere.
-- Every git command runs with the repository's hooks and file monitor turned off and never prompts for a password. Sign in once where the tools
-  run: `gh auth login`, then `gh auth setup-git`.
+- Every git command runs with the repository's hooks and file monitor turned off and never prompts for a password.
+- **Signing in.** When a private repository or a push fails for want of a sign-in, the agent calls `git_signin`. It never asks for a password
+  or token: it starts `gh`'s sign-in in the background and gives you a one-time code and `github.com/login/device`, where you enter the code and
+  approve on GitHub's own page (it lasts about 15 minutes). Work nobody is watching, such as a project's staff, also sends you the code as a
+  notification that quiet hours do not hold back. The agent then checks with `check: true`; once done, `gh auth setup-git` is run so plain `git`
+  uses it too. The tools where it runs can then reach every repository that account can, until you run `gh auth logout` or revoke it in GitHub's
+  settings under Applications; for one repository only, sign in yourself with a fine-grained token (`gh auth login --with-token`). It needs `gh`
+  installed where the tools run, which it cannot do for you. You can also sign in yourself: `gh auth login`, then `gh auth setup-git`.
 - These tools are the `git` tool area. The SaaS template's Engineer has it; a staff member hired before needs `git` ticked under its tool areas.
 
 ### Named agents

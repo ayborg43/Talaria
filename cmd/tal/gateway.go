@@ -374,6 +374,7 @@ func runGateway(c *cli) error {
 	days := &workday{projects: c.rt.Projects(), agents: agents, jobs: c.rt.Cron, logf: func(f string, a ...any) { c.log.Warn(fmt.Sprintf(f, a...)) },
 		open: func(p project.Project) bool { return c.spend.ProjectPaused(p.ID) == nil }}
 	var projectNotice func(title, body, path string) // set once the web app's notices exist
+	var urgentNotice func(title, body, path string)  // the same, never kept quiet: a sign-in code lasts minutes
 	attach := func(s *service, logf func(string, ...any)) (map[string]chat.Command, func(int64), func(int64) int) {
 		note := cronNote
 		taskText := taskNote
@@ -386,6 +387,11 @@ func runGateway(c *cli) error {
 		runner.notify = func(title, body, path string) {
 			if projectNotice != nil {
 				projectNotice(title, body, path)
+			}
+		}
+		runner.alert = func(title, body, path string) {
+			if urgentNotice != nil {
+				urgentNotice(title, body, path)
 			}
 		}
 		s.sched = &cron.Scheduler{
@@ -667,6 +673,7 @@ func runGateway(c *cli) error {
 		notices := &web.Notices{Path: filepath.Join(c.home, "web_notices.json"), Next: push, Zone: qzone}
 		webHub.Notifier = notices
 		projectNotice = func(title, body, path string) { notices.Notify(title, body, "plan", path) }
+		urgentNotice = func(title, body, path string) { notices.Notify(title, body, "approval", path) }
 		if c.spend != nil {
 			c.spend.Notify = func(title, body string) { notices.Notify(title, body, "spending", "/#settings/models") }
 		}

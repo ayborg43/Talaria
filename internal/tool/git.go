@@ -620,8 +620,130 @@ func signInHint(err error) string {
 	low := strings.ToLower(err.Error())
 	for _, s := range []string{"authentication", "could not read username", "permission denied", "403", "401", "gh auth login", "not logged", "terminal prompts disabled"} {
 		if strings.Contains(low, s) {
-			return ". Signing in is set up once on the machine Talaria runs on: gh auth login, then gh auth setup-git"
+			return ". Nothing is signed in to GitHub where this runs: call git_signin, which gives the person a one-time code to enter on GitHub (never ask them for a password or token)"
 		}
 	}
 	return ""
+}
+
+// signInWait is how long git_signin waits for gh to show its one-time code.
+var signInWait = 20 * time.Second
+
+var (
+	hostName   = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,250}[A-Za-z0-9])?$`)
+	deviceCode = regexp.MustCompile(`\b[A-Z0-9]{4}-[A-Z0-9]{4}\b`)
+	deviceURL  = regexp.MustCompile(`https://[^\s]+/login/device`)
+	ghAccount  = regexp.MustCompile(`account (\S+)`)
+)
+
+// RegisterGitSignIn adds git_signin, which signs gh (and git through it) in to GitHub by a one-time code the person
+// enters on GitHub's own page, so no password or token passes through the conversation. notify, if set, also sends
+// the person the code, for work that nobody is watching; nil leaves it to the reply.
+func RegisterGitSignIn(r *Registry, env execenv.Env, notify func(title, body string)) {
+	where := ""
+	if env.Remote() {
+		where = " This runs in " + env.Describe() + ". That is not the user's computer."
+	}
+	r.Register(Tool{
+		Name: "git_signin",
+		Description: "Sign gh and git in to GitHub, when cloning a private repository or opening a pull request fails for want of a sign-in. " +
+			"It never takes a password or token: it gives a one-time code that the person enters at GitHub's own page, and the person is sent it too. " +
+			"Tell them the code and the address, then call again with check=true once they say they have done it (the code lasts about 15 minutes). " +
+			"Never ask the person for a password or token instead." + where,
+		Schema: json.RawMessage(`{"type":"object","properties":{
+			"check":{"type":"boolean","description":"only say whether the sign-in is done, starting nothing"},
+			"host":{"type":"string","description":"the GitHub host; left out, github.com"}}}`),
+		Egress: func(json.RawMessage) bool { return true },
+		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
+			var a struct {
+				Check bool
+				Host  string
+			}
+			json.Unmarshal(raw, &a)
+			host := strings.ToLower(strings.TrimSpace(a.Host))
+			if host == "" {
+				host = "github.com"
+			}
+			if !hostName.MatchString(host) || !strings.Contains(host, ".") {
+				return "", fmt.Errorf("%q is not a host name", a.Host)
+			}
+			if _, err := gitRun(ctx, env, gitQuick, "command -v gh"); err != nil {
+				return "", errors.New("gh is not installed where these tools run (" + env.Describe() + "), so signing in this way is not possible: " +
+					"the person installs it there (https://cli.github.com) and then this can be tried again")
+			}
+			gh := "GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh "
+			if out, err := gitRun(ctx, env, gitQuick, gh+"auth status --hostname "+host); err == nil {
+				gitRun(ctx, env, gitQuick, gh+"auth setup-git --hostname "+host) // so plain git uses it too; harmless when already done
+				who := ""
+				if m := ghAccount.FindStringSubmatch(out); m != nil {
+					who = " as " + m[1]
+				}
+				return "signed in to " + host + who + ": git and gh can reach what that account can", nil
+			}
+			files := `d="${TMPDIR:-/tmp}"; log="$d/talaria-gh-signin-` + host + `.log"; pid="$d/talaria-gh-signin-` + host + `.pid"; `
+			running := `[ -f "$pid" ] && kill -0 "$(cat "$pid")" 2>/dev/null`
+			if a.Check {
+				out, _ := gitRun(ctx, env, gitQuick, files+`if `+running+`; then echo RUNNING; fi; cat "$log" 2>/dev/null`)
+				code, link := deviceCode.FindString(out), deviceURL.FindString(out)
+				switch {
+				case strings.HasPrefix(out, "RUNNING") && code != "":
+					return fmt.Sprintf("not signed in yet: still waiting for the code %s to be entered at %s", code, orGitHub(link, host)), nil
+				case strings.Contains(out, "talaria-signin-exit:"):
+					return "", fmt.Errorf("the sign-in did not finish: %s. Call git_signin again for a new code", gitTail(signInLog(out)))
+				}
+				return "not signed in: no sign-in is under way. Call git_signin to start one", nil
+			}
+			start := files + `if ` + running + `; then echo RUNNING; exit 0; fi; umask 077; : > "$log"; ` +
+				`nohup sh -c 'GH_BROWSER=true BROWSER=true ` + gh + `auth login --hostname ` + host + ` --git-protocol https --web </dev/null >>"$0" 2>&1 && ` +
+				gh + `auth setup-git --hostname ` + host + ` >>"$0" 2>&1; echo "talaria-signin-exit:$?" >>"$0"' "$log" </dev/null >/dev/null 2>&1 & ` +
+				`echo $! > "$pid"; echo STARTED`
+			if _, err := gitRun(ctx, env, gitQuick, start); err != nil {
+				return "", fmt.Errorf("could not start the sign-in: %w", err)
+			}
+			deadline := time.Now().Add(signInWait)
+			for {
+				out, _ := gitRun(ctx, env, gitQuick, files+`cat "$log" 2>/dev/null`)
+				if code := deviceCode.FindString(out); code != "" {
+					link := orGitHub(deviceURL.FindString(out), host)
+					if notify != nil {
+						notify("GitHub sign-in: enter "+code, "Open "+link+" and enter "+code+" to let Talaria's git tools use your GitHub account. It lasts about 15 minutes.")
+					}
+					return fmt.Sprintf("Sign-in started. Tell the person to open %s and enter the code %s (it lasts about 15 minutes); they approve it on GitHub's own page. "+
+						"Then call git_signin with check=true. Once done, the tools where this runs can reach every repository that account can, until they sign out (gh auth logout) "+
+						"or revoke it in GitHub's settings, under Applications.", link, code), nil
+				}
+				if strings.Contains(out, "talaria-signin-exit:") {
+					return "", fmt.Errorf("the sign-in stopped before giving a code: %s", gitTail(signInLog(out)))
+				}
+				if time.Now().After(deadline) || ctx.Err() != nil {
+					return "", errors.New("gh gave no code in time; call git_signin with check=true in a moment, or again to retry")
+				}
+				select {
+				case <-ctx.Done():
+				case <-time.After(500 * time.Millisecond):
+				}
+			}
+		},
+	})
+}
+
+func orGitHub(link, host string) string {
+	if link != "" {
+		return link
+	}
+	return "https://" + host + "/login/device"
+}
+
+// signInLog is gh's output without the marker this tool adds.
+func signInLog(out string) string {
+	var keep []string
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); l != "" && l != "RUNNING" && !strings.HasPrefix(l, "talaria-signin-exit:") {
+			keep = append(keep, l)
+		}
+	}
+	if len(keep) == 0 {
+		return "gh said nothing"
+	}
+	return strings.Join(keep, " ")
 }

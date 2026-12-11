@@ -22,6 +22,7 @@ import (
 	"talaria/internal/goal"
 	"talaria/internal/persona"
 	"talaria/internal/project"
+	"talaria/internal/tool"
 )
 
 // gatewayJobTargets says which profiles and environments a job scheduled from a
@@ -75,6 +76,8 @@ type jobRunner struct {
 	kick func()
 	// notify tells the person a project's plan waits for them; nil tells no one.
 	notify func(title, body, path string)
+	// alert tells the person something they must act on now (a sign-in code), past quiet hours; nil tells no one.
+	alert func(title, body, path string)
 }
 
 func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
@@ -268,6 +271,18 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 	}
 	if env != nil {
 		r.rt.UseEnvironment(a, env)
+	}
+	if signIn := env; r.alert != nil {
+		if signIn == nil {
+			signIn = r.rt.Env()
+		}
+		if signIn != nil { // nobody may be watching this run, so a GitHub sign-in code is also sent to the person
+			path := "/"
+			if inProject {
+				path = "/#projects/" + proj.ID
+			}
+			tool.RegisterGitSignIn(a.Tools, signIn, func(title, body string) { r.alert(title, body, path) })
+		}
 	}
 	pending := 0
 	if j.Routine != "" && r.routines != nil {

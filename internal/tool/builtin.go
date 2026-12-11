@@ -140,6 +140,7 @@ func RegisterBuiltinsIn(r *Registry, env execenv.Env) {
 		},
 	})
 	RegisterGitIn(r, env, where)
+	RegisterGitSignIn(r, env, nil)
 }
 
 // always is an Egress check for a tool whose every call could send something out.
