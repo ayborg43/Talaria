@@ -2793,7 +2793,7 @@ setInterval(() => {
 // ---------- projects ----------
 // A project is work kept apart (one startup, say): its own brief, board, folder and daily budget. The list is
 // #projects; one project is #projects/<id>, with its board drawn by the board code above.
-const PROJ = { on: false, list: [], max: 10, maxRunning: 3, maxBrief: 4000, maxSpend: 1000, page: null, draft: { name: '', brief: '', spend: '', template: '' }, proposal: null, proposing: '', templates: [] };
+const PROJ = { views: {}, on: false, list: [], max: 10, maxRunning: 3, maxBrief: 4000, maxSpend: 1000, page: null, draft: { name: '', brief: '', spend: '', template: '' }, proposal: null, proposing: '', templates: [] };
 const PROJ_STATUS = { active: 'Active', paused: 'Paused', archived: 'Archived' };
 function projTake(d) {
   PROJ.on = !!d.available; PROJ.list = d.projects || [];
@@ -2936,7 +2936,7 @@ function newProjectCard(open) {
     if (t) { // the template's staff, as a proposal to change or hire
       try {
         const p = await api('/api/projects', { method: 'POST', body: { id: d.project, action: 'propose_staff', template: t.id } });
-        PROJ.proposal = { project: d.project, items: (p.proposal || []).map((x) => ({ ...x, on: true })) };
+        PROJ.proposal = { project: d.project, items: (p.proposal || []).map((x) => ({ ...x, on: true })) }; PROJ.views[d.project] = 'team';
       } catch (e) { failed(e); }
     }
     location.hash = '#projects/' + encodeURIComponent(d.project);
@@ -2976,16 +2976,16 @@ function projectPage() {
     acts.push(rm);
   }
   const over = p.spent_today >= p.spend_per_day;
-  const head = h('div', { class: 'card proj-head' },
-    h('h2', null, p.name, h('small', { text: PROJ_STATUS[p.status] || p.status })),
+  const head = h('div', { class: 'card proj-head proj-top' },
+    h('div', { class: 'proj-title' }, h('h2', null, p.name), h('span', { class: 'pill ' + (p.status === 'active' ? 'ok' : 'brass'), text: PROJ_STATUS[p.status] || p.status }),
+      h('div', { class: 'proj-acts' }, acts)),
     h('div', { class: 'proj-stats' },
       h('div', null, h('b', { text: money(p.spent_today) }), h('span', { text: 'of ' + money(p.spend_per_day) + ' today · ' + money(p.spent_month) + ' this month' })),
       h('div', null, h('b', { text: String(p.running_now) }), h('span', { text: 'running of ' + p.running + ' at once' })),
       h('div', null, h('b', { text: String(p.waiting) }), h('span', { text: 'to review' }))),
     over ? h('div', { class: 'note', text: 'It has used today’s limit, so its cards wait until tomorrow (or until you raise the limit).' }) : null,
     p.status === 'paused' ? h('div', { class: 'note', text: 'Paused: its cards stay where they are until you resume it.' }) : null,
-    h('div', { class: 'field-note', text: 'Its files are kept in the folder ' + pg.folder + ' of wherever its tasks run.' }),
-    h('div', { class: 'btn-row' }, acts));
+    h('div', { class: 'field-note', text: 'Files: ' + pg.folder + ' of wherever its tasks run.' }));
   // The brief and the settings.
   const brief = h('textarea', { rows: '6', maxlength: String(PROJ.maxBrief) });
   brief.value = p.brief || '';
@@ -3014,8 +3014,27 @@ function projectPage() {
   const feed = h('div', { class: 'card' }, h('h2', null, 'What its work reported'));
   if (!(pg.feed || []).length) feed.append(h('div', { class: 'empty', text: 'Nothing yet. When a card’s task finishes, what it reported shows here and on the card.' }));
   else feed.append(h('div', { class: 'rows' }, pg.feed.map((e) => h('div', { class: 'feed-row' }, h('span', { class: 'when', text: fmtWhen(new Date(e.at)) }), h('div', { class: 'run-result' }, markdown(boardLine(e.text, 600)))))));
-  return [h('div', { class: 'btn-row' }, back), head, chatCard(pg), ...needsYouCards(pg), ...todayCards(pg), teamCard(pg), ...(PROJ.proposal && PROJ.proposal.project === p.id ? [proposalCard(pg)] : []), ...boardPage(), notesCard(pg, '', pg.notes, pg.max_notes, 'Project notes', 'What the whole team is given at the start of every session. They add to it with note_project; you can change it.'), journalCard(pg), feed, about];
+  // The page is in tabs, as on the phone: what waits for you stays above them, whichever is open.
+  const view = projView(p.id);
+  const qs = (pg.questions || []).length, team = (pg.team || []).length;
+  const tabs = [['chat', 'Chat'], ['today', 'Today', qs], ['board', 'Board', p.waiting], ['team', 'Team', team], ['journal', 'Journal'], ['brief', 'Brief']];
+  const bar = h('div', { class: 'proj-tabs', role: 'tablist', 'aria-label': 'Project' }, tabs.map(([id, label, n]) =>
+    h('button', { type: 'button', role: 'tab', 'aria-selected': view === id ? 'true' : 'false', onclick: () => { PROJ.views[p.id] = id; renderProjects(); } },
+      label, n ? h('small', { text: String(n) }) : null)));
+  const proposal = PROJ.proposal && PROJ.proposal.project === p.id ? [proposalCard(pg)] : [];
+  const notes = () => notesCard(pg, '', pg.notes, pg.max_notes, 'Project notes', 'What the whole team is given at the start of every session. They add to it with note_project; you can change it.');
+  const panes = {
+    chat: () => [chatCard(pg)],
+    today: () => { const t = todayCards(pg); return t.length ? t : [h('div', { class: 'card empty', text: 'Nobody has planned today yet. Each staff member plans at the start of its working hours.' })]; },
+    board: () => boardPage(),
+    team: () => [...proposal, teamCard(pg)],
+    journal: () => [journalCard(pg), feed, ...needsYouCards(pg, 'past'), notes()],
+    brief: () => [about],
+  };
+  return [h('div', { class: 'proj-back' }, back), head, ...needsYouCards(pg, 'open'), bar, ...(panes[view] || panes.chat)()];
 }
+// projView is the tab a project's page shows; it is kept while the app is open.
+function projView(id) { return PROJ.views[id] || 'chat'; }
 // ---------- a project's chat ----------
 // The project's journal as a conversation: its staff's plans, results and reports as they happen, with what you write
 // to one of them or to everyone, and their answers. The card is built once per project and kept, so a refresh of the
@@ -3157,7 +3176,7 @@ async function proposeStaff() {
   PROJ.proposing = id; renderProjects();
   try {
     const d = await api('/api/projects', { method: 'POST', body: { id, action: 'propose_staff' } });
-    PROJ.proposal = { project: id, items: (d.proposal || []).map((x) => ({ ...x, on: true })) };
+    PROJ.proposal = { project: id, items: (d.proposal || []).map((x) => ({ ...x, on: true })) }; PROJ.views[id] = 'team';
   } catch (e) { failed(e); }
   PROJ.proposing = ''; renderProjects();
 }
@@ -3421,11 +3440,22 @@ function staffPage() {
 // call as it is, later, without asking a model again.
 const ACTION_STATE = { allowed: 'Allowed: starts when there is room', running: 'Running now', done: 'Done', failed: 'Failed', refused: 'Not allowed', expired: 'Not answered in a week' };
 const POST_EDIT = {};
-function needsYouCards(pg) {
+// part is 'open' (waiting for you, or allowed and not run yet: shown above the tabs, only when there is any) or 'past'
+// (how earlier ones ended, in the Journal tab, one line each until opened).
+function needsYouCards(pg, part) {
   const acts = pg.actions || [];
   const open = acts.filter((a) => a.status === 'pending'), moving = acts.filter((a) => a.status === 'allowed' || a.status === 'running'), past = acts.filter((a) => !['pending', 'allowed', 'running'].includes(a.status));
-  if (!acts.length) return [];
-  const card = h('div', { class: 'card proj-head needs-you' }, h('h2', null, 'Needs you', h('small', { text: open.length ? open.length + ' waiting' : 'nothing waiting' })));
+  if (part === 'past') {
+    if (!past.length) return [];
+    return [h('div', { class: 'card proj-head' }, h('h2', null, 'Earlier requests', h('small', { text: 'what you allowed or not, and how it went' })),
+      h('div', { class: 'rows' }, past.slice(0, 10).map((a) => h('details', { class: 'req-row' },
+        h('summary', null, h('span', { class: 'req-state ' + (a.status === 'done' ? 'ok' : a.status === 'failed' ? 'bad' : '') , text: ACTION_STATE[a.status] || a.status }),
+          h('span', { class: 'req-what', text: a.who + ' · ' + (a.tool === 'social_post' ? 'a post' : a.tool) + ': ' + boardLine(a.shown, 90) }),
+          h('span', { class: 'when', text: a.settled ? fmtWhen(new Date(a.settled)) : '' })),
+        h('pre', { class: 'action-shown', text: a.shown + (a.result ? '\n\n' + boardLine(a.result, 600) : '') })))))];
+  }
+  if (!open.length && !moving.length) return [];
+  const card = h('div', { class: 'card proj-head needs-you' }, h('h2', null, 'Needs you', h('small', { text: open.length ? open.length + ' waiting' : 'allowed, waiting for room' })));
   if (open.length) card.append(h('div', { class: 'field-note', text: 'Your staff wanted to do these, which need your OK. Each is kept exactly as asked: allowing it does just that, as shown.' }));
   for (const a of open) {
     const refuse = h('button', { class: 'btn small', type: 'button', text: 'Don’t allow' });
@@ -3463,7 +3493,7 @@ function needsYouCards(pg) {
         } }),
         refuse)));
   }
-  for (const a of moving.concat(past.slice(0, 5))) {
+  for (const a of moving) {
     card.append(h('div', { class: 'feed-row' }, h('span', { class: 'when', text: a.who + ' · ' + (ACTION_STATE[a.status] || a.status) + (a.settled ? ' · ' + fmtWhen(new Date(a.settled)) : '') }),
       h('div', { class: 'run-result journal-text', text: a.tool + ': ' + boardLine(a.shown, 200) + (a.result ? '\n' + boardLine(a.result, 300) : '') })));
   }

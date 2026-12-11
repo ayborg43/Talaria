@@ -1170,3 +1170,25 @@ a.ov-row:hover{background:var(--hover,rgba(0,0,0,.03))}
 
 /* A post waiting for your OK, editable before it goes out. */
 .post-edit { width: 100%; box-sizing: border-box; font: inherit; line-height: 1.45; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: inherit; resize: vertical; margin: 6px 0; }
+
+/* A project's page: a compact head, what waits for you, then tabs. */
+.proj-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.proj-title h2{margin:0;font-size:20px}
+.proj-acts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.proj-acts .btn{min-height:34px;padding:6px 14px;font-size:13.5px;flex:none}
+.proj-top .proj-stats{margin:12px 0 6px}
+.proj-tabs{position:sticky;top:0;z-index:3;display:flex;gap:4px;padding:5px;margin:4px 0;border:1px solid var(--line);border-radius:14px;background:var(--bg,var(--card));overflow-x:auto;scrollbar-width:none}
+.proj-tabs::-webkit-scrollbar{display:none}
+.proj-tabs button{flex:1 0 auto;min-height:38px;padding:0 14px;border-radius:10px;border:1px solid transparent;background:none;color:var(--muted);font-weight:600;font-size:14px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.proj-tabs button[aria-selected=true]{background:var(--tab-on);color:var(--brass-text);border-color:var(--brass-line)}
+.proj-tabs small{font-size:11.5px;font-weight:700;min-width:20px;padding:1px 6px;border-radius:999px;background:var(--sunk);color:var(--ink2)}
+.req-row{border-bottom:1px solid var(--line2,var(--line));padding:8px 0}
+.req-row:last-child{border-bottom:0}
+.req-row summary{display:flex;gap:10px;align-items:baseline;cursor:pointer;list-style:none;font-size:13.5px}
+.req-row summary::-webkit-details-marker{display:none}
+.req-state{flex:none;font-size:12px;font-weight:600;color:var(--muted)}
+.req-state.ok{color:var(--ok)}.req-state.bad{color:var(--bad,#b3412e)}
+.req-what{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.req-row .action-shown{margin-top:8px}
+@media (max-width:600px){.proj-acts{margin-left:0;width:100%}.proj-acts .btn{flex:1}}
+.proj-back{display:flex}.proj-back .btn{flex:none;min-height:34px;padding:6px 14px;font-size:13.5px}
