@@ -3,7 +3,9 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -703,6 +705,7 @@ type settingsView struct {
 	// show: no vault yet, or a locked one and how to unlock it.
 	Vault       []settingsVault `json:"vault"`
 	VaultStatus string          `json:"vault_status,omitempty"`
+	VaultNone   bool            `json:"vault_none,omitempty"` // there is no vault: Settings can make one
 }
 
 // settingsEmail is the mailbox as Settings shows it: everything but the password.
@@ -771,13 +774,13 @@ type settingsVault struct {
 	Sites    []string `json:"sites"`
 }
 
-// vaultCredentialUpdate adds or deletes one saved login. It takes effect at
-// once: the vault file is reread whenever it changes, with no restart.
+// vaultCredentialUpdate adds, changes or deletes one saved login, or makes the vault when there is none. It takes
+// effect at once: the vault file is reread whenever it changes, with no restart.
 type vaultCredentialUpdate struct {
-	Op       string `json:"op"` // add or delete
-	Name     string `json:"name"`
+	Op       string `json:"op"`   // add, edit, delete or init
+	Name     string `json:"name"` // its label; empty on add makes one from the site and username
 	Username string `json:"username,omitempty"`
-	Password string `json:"password,omitempty"` // the password, or the value for a secret
+	Password string `json:"password,omitempty"` // the password, or the value for a secret; empty on edit keeps it
 	Sites    string `json:"sites,omitempty"`    // comma-separated: where it may be used
 }
 
@@ -971,6 +974,7 @@ func (s *Server) settingsGet(w http.ResponseWriter, r *http.Request) {
 		Chats:               s.chatsView(),
 	}
 	view.Vault, view.VaultStatus = s.vaultView()
+	view.VaultNone = view.VaultStatus == vaultNoneNote
 	var backends *chat.Backends
 	if s.Engine != nil {
 		backends = s.Engine.Backends
@@ -1613,13 +1617,20 @@ func (s *Server) openVault() (*vault.Vault, error) {
 	return vault.Open(filepath.Join(filepath.Dir(s.ConfigPath), "vault.enc"), pw, nil)
 }
 
+const vaultNoneNote = "There is no vault yet. Make one here, then add logins to it."
+
 // vaultView lists the saved logins for Settings: names, kinds, sites and
 // usernames, never secrets. The status says why there is nothing to show.
 func (s *Server) vaultView() ([]settingsVault, string) {
+	if s.ConfigPath != "" { // no vault file is no vault, whether or not a passphrase has been given for one
+		if _, err := os.Stat(filepath.Join(filepath.Dir(s.ConfigPath), "vault.enc")); errors.Is(err, os.ErrNotExist) {
+			return nil, vaultNoneNote
+		}
+	}
 	v, err := s.openVault()
 	if err != nil {
 		if errors.Is(err, vault.ErrNoVault) {
-			return nil, "no vault yet: make one with `tal vault init` where Talaria runs, then add logins here"
+			return nil, vaultNoneNote
 		}
 		return nil, err.Error()
 	}
@@ -1640,11 +1651,16 @@ func (s *Server) vaultView() ([]settingsVault, string) {
 // and the sites it may be used on, so a saved credential can never work
 // anywhere, including on a page made to steal it.
 func (s *Server) saveVaultCredential(w http.ResponseWriter, in *vaultCredentialUpdate) {
+	if in.Op == "init" {
+		s.initVault(w)
+		return
+	}
 	v, err := s.openVault()
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	sites := splitSites(in.Sites)
 	name := strings.TrimSpace(in.Name)
 	switch in.Op {
 	case "delete":
@@ -1657,10 +1673,15 @@ func (s *Server) saveVaultCredential(w http.ResponseWriter, in *vaultCredentialU
 			return
 		}
 	case "add":
-		var sites []string
-		for _, part := range strings.Split(in.Sites, ",") {
-			if part = strings.TrimSpace(part); part != "" {
-				sites = append(sites, part)
+		// A new login never replaces another: two logins on one site (a personal and a work account) each keep
+		// their own label, and a label already in use is refused with what to do instead.
+		if name == "" {
+			name = vaultLabel(v, sites, in.Username)
+		} else {
+			name = vaultSlug(name)
+			if _, taken := v.Get(name); taken {
+				fail(w, http.StatusConflict, "a login called "+name+" is already saved: give this one another label, or edit that one")
+				return
 			}
 		}
 		cred := vault.Credential{Name: name, Secret: in.Password, Sites: sites}
@@ -1673,11 +1694,144 @@ func (s *Server) saveVaultCredential(w http.ResponseWriter, in *vaultCredentialU
 			fail(w, http.StatusBadRequest, err.Error())
 			return
 		}
+	case "edit":
+		// Its username and sites change as given; its password only when a new one is typed, since the old one is
+		// never shown to be typed again.
+		_, err := v.Update(name, func(c *vault.Credential) error {
+			if c.Kind == vault.KindOAuth {
+				return errors.New("that is a connected service's sign-in, which is changed by signing in again")
+			}
+			if u := strings.TrimSpace(in.Username); c.Kind == vault.KindLogin && u != "" {
+				c.Username = u
+			}
+			if in.Password != "" {
+				c.Secret = in.Password
+			}
+			c.Sites = sites
+			return c.Validate()
+		})
+		if err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	default:
-		fail(w, http.StatusBadRequest, "op is add or delete")
+		fail(w, http.StatusBadRequest, "op is add, edit, delete or init")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "name": name})
+}
+
+// initVault makes the vault from Settings when there is none. With a passphrase already given to Talaria
+// ($TALARIA_VAULT_PASSPHRASE, or a key file) that is used; otherwise a random key is written to vault.key beside
+// the config file, readable only by Talaria's user, and the config is pointed at it. That key is what opens the
+// vault: a backup leaves it out, so it must be kept apart.
+func (s *Server) initVault(w http.ResponseWriter) {
+	if s.Cfg == nil || s.ConfigPath == "" {
+		fail(w, http.StatusBadRequest, "settings cannot be saved here")
+		return
+	}
+	path := filepath.Join(filepath.Dir(s.ConfigPath), "vault.enc")
+	if _, err := os.Stat(path); err == nil {
+		fail(w, http.StatusConflict, "there is a vault already")
+		return
+	}
+	pw, err := vault.Passphrase(s.Getenv, s.Cfg.Vault.KeyFile)
+	newKey := ""
+	if err != nil {
+		if s.Cfg.Vault.KeyFile != "" || (s.Getenv != nil && s.Getenv("TALARIA_VAULT_PASSPHRASE") != "") {
+			fail(w, http.StatusBadRequest, err.Error()) // a key is set but cannot be read: that is to be fixed, not replaced
+			return
+		}
+		newKey = filepath.Join(filepath.Dir(s.ConfigPath), "vault.key")
+		if _, err := os.Stat(newKey); err == nil {
+			fail(w, http.StatusConflict, newKey+" exists but the config does not name it: set vault.key_file to it, or move it away")
+			return
+		}
+		raw := make([]byte, 32)
+		if _, err := rand.Read(raw); err != nil {
+			fail(w, http.StatusInternalServerError, "could not make a key")
+			return
+		}
+		pw = hex.EncodeToString(raw)
+		if err := os.WriteFile(newKey, []byte(pw+"\n"), 0o600); err != nil {
+			fail(w, http.StatusInternalServerError, "could not write the vault key: "+err.Error())
+			return
+		}
+	}
+	if _, err := vault.Create(path, pw); err != nil {
+		if newKey != "" {
+			os.Remove(newKey) // no key is left for a vault that was not made
+		}
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if newKey != "" {
+		s.Cfg.Vault.KeyFile = newKey
+		if !s.writeConfig(w) {
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key_file": newKey})
+}
+
+// splitSites reads the comma- or space-separated sites a login may be used on.
+func splitSites(in string) []string {
+	var out []string
+	for _, part := range strings.FieldsFunc(in, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' }) {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// vaultSlug makes a label the vault accepts from what was typed: "Work X" becomes "work-x".
+func vaultSlug(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			b.WriteRune(r)
+		case b.Len() > 0 && !strings.HasSuffix(b.String(), "-"):
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-._")
+	if len(out) > 32 {
+		out = strings.Trim(out[:32], "-._")
+	}
+	if out == "" {
+		out = "login"
+	}
+	return out
+}
+
+// vaultLabel makes a label no other login has, from its first site and the username: x.com and "ayo" make
+// "x-ayo", and a second one "x-ayo-2".
+func vaultLabel(v *vault.Vault, sites []string, username string) string {
+	base := "login"
+	if len(sites) > 0 {
+		host := strings.ToLower(sites[0])
+		if i := strings.Index(host, "://"); i >= 0 {
+			host = host[i+3:]
+		}
+		host = strings.TrimPrefix(strings.SplitN(host, ":", 2)[0], "www.")
+		if i := strings.LastIndex(host, "."); i > 0 {
+			host = host[:i] // x.com is x; mail.google.com is mail.google
+		}
+		base = host
+	}
+	if u := strings.TrimSpace(username); u != "" {
+		base += "-" + strings.SplitN(u, "@", 2)[0]
+	}
+	base = vaultSlug(base)
+	name := base
+	for i := 2; ; i++ {
+		if _, taken := v.Get(name); !taken {
+			return name
+		}
+		name = base + "-" + strconv.Itoa(i)
+	}
 }
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {

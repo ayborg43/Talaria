@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -132,7 +133,7 @@ func TestSaveVaultCredentialValidation(t *testing.T) {
 	seedVault(t, path, "right-horse-battery")
 	for _, payload := range []string{
 		`{"vault_credential":{"op":"add","name":"gh","username":"me","password":"pw123"}}`,
-		`{"vault_credential":{"op":"add","name":"!!!","password":"pw123","sites":"github.com"}}`,
+		`{"vault_credential":{"op":"add","name":"gh","username":"me","password":"pw123","sites":"github.com/login"}}`,
 		`{"vault_credential":{"op":"rename","name":"gh"}}`,
 		`{"vault_credential":{"op":"delete"}}`,
 	} {
@@ -175,10 +176,113 @@ func TestVaultLockedStatus(t *testing.T) {
 
 	fresh, _ := vaultTestServer(t, "right-horse-battery")
 	_ = path
-	if code, view, _ := getVaultSettings(t, fresh); code != http.StatusOK || !strings.Contains(view.VaultStatus, "tal vault init") {
+	if code, view, _ := getVaultSettings(t, fresh); code != http.StatusOK || !view.VaultNone {
 		t.Fatalf("no vault file: %d (%+v)", code, view)
 	}
-	if code, body := postSettings(t, fresh, `{"vault_credential":{"op":"add","name":"gh","password":"pw","sites":"github.com"}}`); code != http.StatusBadRequest || !strings.Contains(body, "tal vault init") {
+	if code, body := postSettings(t, fresh, `{"vault_credential":{"op":"add","name":"gh","password":"pw","sites":"github.com"}}`); code != http.StatusBadRequest || !strings.Contains(body, "no vault") {
 		t.Fatalf("saving with no vault: %d (%s)", code, body)
+	}
+}
+
+// More logins than one per site: a second login on a site gets its own label, a label made from the site and the
+// username when none is given, and a label already in use is refused instead of replacing that login. What is typed
+// as a label is made into one the vault takes.
+func TestManyLoginsKeepTheirOwnLabels(t *testing.T) {
+	s, path := vaultTestServer(t, "right-horse-battery")
+	seedVault(t, path, "right-horse-battery")
+	names := map[string]string{}
+	for _, payload := range []string{
+		`{"vault_credential":{"op":"add","username":"ayo@work.com","password":"pw1","sites":"x.com"}}`,
+		`{"vault_credential":{"op":"add","username":"ayo@home.com","password":"pw2","sites":"x.com"}}`,
+		`{"vault_credential":{"op":"add","name":"Work LinkedIn","username":"ayo","password":"pw3","sites":"linkedin.com www.linkedin.com"}}`,
+	} {
+		code, body := postSettings(t, s, payload)
+		if code != http.StatusOK {
+			t.Fatalf("%s: %d (%s)", payload, code, body)
+		}
+		var d struct{ Name string }
+		json.Unmarshal([]byte(body), &d)
+		names[d.Name] = payload
+	}
+	for _, want := range []string{"x-ayo", "x-ayo-2", "work-linkedin"} {
+		if names[want] == "" {
+			t.Fatalf("labels %v, want %s", names, want)
+		}
+	}
+	if code, body := postSettings(t, s, `{"vault_credential":{"op":"add","name":"x","username":"other","password":"pw","sites":"x.com"}}`); code != http.StatusConflict || !strings.Contains(body, "already saved") {
+		t.Fatalf("a label in use: %d (%s)", code, body)
+	}
+	v, err := vault.Open(path, "right-horse-battery", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := v.Get("x"); c.Username != "me" || c.Secret != "s3cret-pw" {
+		t.Fatalf("the first login was replaced: %+v", c)
+	}
+	if c, _ := v.Get("work-linkedin"); len(c.Sites) != 2 {
+		t.Fatalf("sites: %v", c.Sites)
+	}
+}
+
+// An edit changes a login's username and sites, and its password only when a new one is typed.
+func TestEditingALoginKeepsItsPasswordUnlessANewOneIsGiven(t *testing.T) {
+	s, path := vaultTestServer(t, "right-horse-battery")
+	seedVault(t, path, "right-horse-battery")
+	if code, body := postSettings(t, s, `{"vault_credential":{"op":"edit","name":"x","username":"me2","sites":"x.com, twitter.com"}}`); code != http.StatusOK {
+		t.Fatalf("edit: %d (%s)", code, body)
+	}
+	v, _ := vault.Open(path, "right-horse-battery", nil)
+	if c, _ := v.Get("x"); c.Username != "me2" || c.Secret != "s3cret-pw" || len(c.Sites) != 2 {
+		t.Fatalf("after edit: %+v", c)
+	}
+	if code, body := postSettings(t, s, `{"vault_credential":{"op":"edit","name":"x","password":"new-pw","sites":"x.com"}}`); code != http.StatusOK {
+		t.Fatalf("edit: %d (%s)", code, body)
+	}
+	v, _ = vault.Open(path, "right-horse-battery", nil)
+	if c, _ := v.Get("x"); c.Secret != "new-pw" || c.Username != "me2" {
+		t.Fatalf("after a new password: %+v", c)
+	}
+	for _, payload := range []string{
+		`{"vault_credential":{"op":"edit","name":"ghost","sites":"x.com"}}`,
+		`{"vault_credential":{"op":"edit","name":"x","sites":""}}`,
+		`{"vault_credential":{"op":"edit","name":"mcp","sites":"mcp.example.com"}}`,
+	} {
+		if code, body := postSettings(t, s, payload); code != http.StatusBadRequest {
+			t.Fatalf("%s: %d (%s)", payload, code, body)
+		}
+	}
+}
+
+// With no vault, Settings says so and can make one: a key file only Talaria's user can read is written beside the
+// config, and the config names it, so the vault opens again after a restart. A second make is refused.
+func TestSettingsCanMakeTheVault(t *testing.T) {
+	s, path := vaultTestServer(t, "")
+	if _, view, _ := getVaultSettings(t, s); !view.VaultNone {
+		t.Fatalf("no vault is not said: %+v", view)
+	}
+	code, body := postSettings(t, s, `{"vault_credential":{"op":"init"}}`)
+	if code != http.StatusOK {
+		t.Fatalf("init: %d (%s)", code, body)
+	}
+	key := filepath.Join(filepath.Dir(path), "vault.key")
+	fi, err := os.Stat(key)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("key file: %v %v", fi, err)
+	}
+	if s.Cfg.Vault.KeyFile != key {
+		t.Fatalf("config: %q", s.Cfg.Vault.KeyFile)
+	}
+	saved, err := config.Load(s.ConfigPath)
+	if err != nil || saved.Vault.KeyFile != key {
+		t.Fatalf("saved config: %+v %v", saved.Vault, err)
+	}
+	if code, body := postSettings(t, s, `{"vault_credential":{"op":"add","username":"me","password":"pw","sites":"x.com"}}`); code != http.StatusOK {
+		t.Fatalf("add to the new vault: %d (%s)", code, body)
+	}
+	if _, view, _ := getVaultSettings(t, s); view.VaultNone || len(view.Vault) != 1 {
+		t.Fatalf("after: %+v", view)
+	}
+	if code, _ := postSettings(t, s, `{"vault_credential":{"op":"init"}}`); code != http.StatusConflict {
+		t.Fatalf("a second vault: %d", code)
 	}
 }

@@ -1492,56 +1492,112 @@ async function saveChatToken() {
   loadSettings();
 }
 
+// ---------- saved logins (the vault) ----------
+// A list of the logins the agent may sign in with: each says its site, who it signs in as and where it works, with
+// Edit and Remove. The form to add or change one opens on demand. Passwords are typed once and never shown again.
+const VAULT = { form: null, q: '' }; // form: null, {} for a new login, or the login being edited
+function siteOf(v) { return ((v.sites || [])[0] || v.name).replace(/^https?:\/\//, '').replace(/^www\./, ''); }
+function siteTile(v) {
+  const site = siteOf(v), tile = h('span', { class: 'site-tile', 'aria-hidden': 'true', text: (site.trim()[0] || '?').toUpperCase() });
+  tile.style.background = 'hsl(' + (faceHash(site) % 24) * 15 + ',55%,92%)'; tile.style.color = 'hsl(' + (faceHash(site) % 24) * 15 + ',45%,32%)';
+  return tile;
+}
 function vaultCard() {
-  const list = S.settings.vault || [];
-  const status = S.settings.vault_status || '';
-  const card = h('div', { class: 'card' }, h('h2', null, 'Saved logins'));
-  card.append(h('div', { class: 'field-note', text: 'Website logins the agent can sign in with, such as your X account. What you see here is the whole inventory: every label, username and site. Passwords and keys are never shown, to anyone — the agent fills them straight into the page, only on the saved sites, and each fill asks first.' }));
-  if (status && !list.length) card.append(h('div', { class: 'note', text: status }));
-  else if (status) card.append(h('div', { class: 'field-note', text: status }));
-  for (const v of list) {
-    const head = h('div', { class: 'row' });
-    head.append(h('span', { class: 'grow', text: v.name + (v.username ? ' · signs in as ' + v.username : '') }));
-    head.append(h('span', { class: 'pill info', text: v.kind === 'secret' ? 'key value' : 'username + password' }));
-    card.append(head);
-    if ((v.sites || []).length) card.append(h('div', { class: 'field-note', text: 'Works only on ' + v.sites.join(', ') }));
-    const btns = h('div', { class: 'btn-row' });
-    btns.append(h('button', { class: 'btn danger', type: 'button', text: 'Remove', onclick: () => deleteVaultCredential(v.name) }));
-    card.append(btns);
-  }
-  if (!status || list.length) {
-    card.append(
-      h('h2', null, 'Add a new login'),
-      h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Label — a short name for this login, e.g. x', for: 'vault-name' }), h('input', { id: 'vault-name', autocomplete: 'off', type: 'text', placeholder: 'x' })),
-      h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Username you sign in with', for: 'vault-user' }), h('input', { id: 'vault-user', autocomplete: 'username', type: 'text', placeholder: 'you@example.com' })),
-      h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Password (never shown again once saved)', for: 'vault-pass' }), h('input', { id: 'vault-pass', autocomplete: 'new-password', type: 'password', placeholder: 'your password' })),
-      h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Websites it works on, comma-separated', for: 'vault-sites' }), h('input', { id: 'vault-sites', autocomplete: 'off', type: 'text', placeholder: 'x.com' })),
-      h('div', { class: 'field-note', text: 'Leave the username blank to save an API key or token instead of a login. A saved login never works on any site but the ones listed here.' }),
-      h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Save login', onclick: saveVaultCredential })));
-  }
+  const card = h('div', { class: 'card vault-card' });
+  const draw = () => card.replaceChildren(...vaultParts(draw));
+  draw();
   return card;
 }
-
-async function saveVaultCredential() {
-  const name = $('#vault-name').value.trim();
-  const username = $('#vault-user').value.trim() || undefined;
-  const password = $('#vault-pass').value || undefined;
-  const sites = $('#vault-sites').value.trim();
-  if (!name) { toast('Give the login a name.'); return; }
-  if (!password) { toast('Give the login its password or key value.'); return; }
-  if (!sites) { toast('Say where it may be used, such as x.com.'); return; }
-  try {
-    await api('/api/settings', { method: 'POST', body: { vault_credential: { op: 'add', name, username, password, sites } } });
-    toast('Login saved. It works at once, with no restart.');
-  } catch (e) { if (!(e instanceof AuthError)) toast(e.message); return; }
-  loadSettings();
+function vaultParts(draw) {
+  const list = S.settings.vault || [], status = S.settings.vault_status || '', none = !!S.settings.vault_none;
+  const head = h('div', { class: 'vault-head' }, h('h2', null, 'Saved logins', list.length ? h('small', { text: String(list.length) }) : null));
+  if (!none && !status && !VAULT.form) head.append(h('button', { class: 'btn primary small', type: 'button', text: '+ Add a login', onclick: () => { VAULT.form = {}; draw(); setTimeout(() => { const f = $('#vault-sites'); if (f) f.focus(); }, 0); } }));
+  const out = [head, h('div', { class: 'field-note', text: 'Website logins the agent can sign in with. Passwords and keys are never shown again once saved: the agent types them straight into the page, only on the sites listed, and asks you each time.' })];
+  if (none) {
+    out.push(h('div', { class: 'vault-empty' },
+      h('div', { class: 'vault-lock', 'aria-hidden': 'true' }, icon('lock')),
+      h('b', { text: 'No vault yet' }),
+      h('span', { class: 'muted', text: 'The vault keeps your logins encrypted on your server. Making it writes a key file, vault.key, beside your settings: keep a copy of it apart from your backups, since a backup without it cannot open the vault.' }),
+      h('button', { class: 'btn primary', type: 'button', text: 'Make the vault', onclick: makeVault })));
+    return out;
+  }
+  if (status) { out.push(h('div', { class: 'note', text: status })); return out; }
+  if (VAULT.form) out.push(vaultForm(VAULT.form, draw));
+  if (!list.length) {
+    if (!VAULT.form) out.push(h('div', { class: 'vault-empty' }, h('b', { text: 'No logins saved' }), h('span', { class: 'muted', text: 'Add the sites you want the agent to sign in to: X, LinkedIn, your shop’s dashboard.' })));
+    return out;
+  }
+  if (list.length > 5) {
+    const q = h('input', { type: 'search', class: 'vault-search', placeholder: 'Find a login', 'aria-label': 'Find a login', value: VAULT.q });
+    q.addEventListener('input', () => { VAULT.q = q.value; rows.replaceChildren(...vaultRows(list, draw)); });
+    out.push(q);
+  }
+  const rows = h('div', { class: 'vault-list' }, vaultRows(list, draw));
+  out.push(rows);
+  return out;
 }
-
+function vaultRows(list, draw) {
+  const q = VAULT.q.trim().toLowerCase();
+  const shown = list.filter((v) => !q || [v.name, v.username || '', ...(v.sites || [])].join(' ').toLowerCase().includes(q))
+    .sort((a, b) => siteOf(a).localeCompare(siteOf(b)) || a.name.localeCompare(b.name));
+  if (!shown.length) return [h('div', { class: 'field-note', text: 'No login matches.' })];
+  return shown.map((v) => h('div', { class: 'vault-row' + (VAULT.form && VAULT.form.name === v.name ? ' editing' : '') }, siteTile(v),
+    h('span', { class: 'grow' },
+      h('span', { class: 't' }, h('b', { text: siteOf(v) }), h('span', { class: 'muted', text: ' · ' + v.name })),
+      h('span', { class: 's', text: v.kind === 'secret' ? 'API key or token' : v.username }),
+      (v.sites || []).length > 1 ? h('span', { class: 'vault-sites' }, v.sites.map((x) => h('span', { class: 'chip', text: x }))) : null),
+    h('span', { class: 'acts keep' },
+      h('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: () => { VAULT.form = v; draw(); } }),
+      h('button', { class: 'btn small danger', type: 'button', text: 'Remove', onclick: () => deleteVaultCredential(v.name) }))));
+}
+function vaultForm(v, draw) {
+  const editing = !!v.name, key = editing ? v.kind === 'secret' : !!v.key;
+  const field = (id, label, input, note) => h('div', { class: 'field' }, h('label', { class: 'field-label', for: id, text: label }), input, note ? h('div', { class: 'field-note', text: note }) : null);
+  const sites = h('input', { id: 'vault-sites', type: 'text', autocomplete: 'off', placeholder: 'x.com', value: editing ? (v.sites || []).join(', ') : '' });
+  const user = h('input', { id: 'vault-user', type: 'text', autocomplete: 'off', placeholder: 'you@example.com', value: editing ? v.username || '' : '' });
+  const pass = h('input', { id: 'vault-pass', type: 'password', autocomplete: 'new-password', placeholder: editing ? 'Leave blank to keep it' : key ? 'The key or token' : 'Its password' });
+  const show = h('button', { class: 'btn small', type: 'button', text: 'Show', 'aria-label': 'Show the password' });
+  show.addEventListener('click', () => { const hidden = pass.type === 'password'; pass.type = hidden ? 'text' : 'password'; show.textContent = hidden ? 'Hide' : 'Show'; });
+  const label = h('input', { id: 'vault-name', type: 'text', autocomplete: 'off', maxlength: '40', placeholder: 'made from the site and username', value: editing ? v.name : '' });
+  if (editing) label.disabled = true;
+  const kinds = editing ? null : h('div', { class: 'seg inner vault-kind', role: 'radiogroup', 'aria-label': 'What it is' },
+    ...[[false, 'Website login'], [true, 'API key or token']].map(([k, t]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(k === key), class: k === key ? 'on' : '', text: t, onclick: () => { VAULT.form = { key: k }; draw(); } })));
+  const save = h('button', { class: 'btn primary', type: 'button', text: editing ? 'Save changes' : 'Save login' });
+  save.addEventListener('click', async () => {
+    const body = { op: editing ? 'edit' : 'add', name: editing ? v.name : label.value.trim(), username: key ? '' : user.value.trim(), password: pass.value, sites: sites.value.trim() };
+    if (!body.sites) { toast('Say which site it is for, such as x.com.'); sites.focus(); return; }
+    if (!key && !body.username) { toast('Give the username or email it signs in with.'); user.focus(); return; }
+    if (!editing && !body.password) { toast(key ? 'Paste the key or token.' : 'Give its password.'); pass.focus(); return; }
+    save.disabled = true;
+    try {
+      const d = await api('/api/settings', { method: 'POST', body: { vault_credential: body } });
+      toast(editing ? 'Saved.' : 'Saved as “' + d.name + '”. It works at once.');
+      VAULT.form = null; await loadSettings();
+    } catch (e) { save.disabled = false; if (!(e instanceof AuthError)) toast(e.message); }
+  });
+  const form = h('form', { class: 'vault-form', autocomplete: 'off' },
+    h('div', { class: 'vault-form-h' }, h('b', { text: editing ? 'Edit ' + v.name : 'Add a login' }), kinds),
+    field('vault-sites', 'Website', sites, 'Where it may be used: x.com also covers its subdomains. Separate several with commas.'),
+    key ? null : field('vault-user', 'Username or email', user),
+    field('vault-pass', key ? 'Key or token' : 'Password', h('div', { class: 'pass-row' }, pass, show), editing ? null : 'Typed once: it is never shown again, to you or the agent.'),
+    editing ? null : h('details', { class: 'vault-more' }, h('summary', null, 'Label'), field('vault-name', 'Label', label, 'A short name the agent asks for it by. Two logins on one site need different labels.')),
+    h('div', { class: 'btn-row' }, save, h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { VAULT.form = null; draw(); } })));
+  form.addEventListener('submit', (e) => { e.preventDefault(); save.click(); });
+  return form;
+}
+async function makeVault() {
+  try {
+    const d = await api('/api/settings', { method: 'POST', body: { vault_credential: { op: 'init' } } });
+    toast(d.key_file ? 'The vault is made. Its key is in ' + d.key_file + ': keep a copy somewhere safe.' : 'The vault is made.');
+    VAULT.form = {}; await loadSettings();
+  } catch (e) { if (!(e instanceof AuthError)) toast(e.message); }
+}
 async function deleteVaultCredential(name) {
-  if (!confirm('Remove the saved login "' + name + '"? The agent can no longer fill it.')) return;
+  if (!confirm('Remove the saved login "' + name + '"? The agent can no longer sign in with it, and its password is gone.')) return;
   try {
     await api('/api/settings', { method: 'POST', body: { vault_credential: { op: 'delete', name } } });
     toast('Login removed.');
+    if (VAULT.form && VAULT.form.name === name) VAULT.form = null;
   } catch (e) { if (!(e instanceof AuthError)) toast(e.message); return; }
   loadSettings();
 }

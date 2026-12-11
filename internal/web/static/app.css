@@ -1197,3 +1197,22 @@ a.ov-row:hover{background:var(--hover,rgba(0,0,0,.03))}
 .chat-row{display:flex;gap:8px;align-items:flex-end;align-self:flex-start;max-width:min(92%,680px)}.chat-row>.chat-msg{min-width:0;max-width:none}
 .chat-note .when .face{margin-right:6px}
 h2.with-face{display:flex;align-items:center;gap:10px}
+/* saved logins */
+.vault-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.vault-head h2{margin:0}
+.vault-list{display:grid;gap:8px;margin-top:4px}
+.vault-row{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+.vault-row.editing{border-color:var(--brass-line);background:var(--brass-soft)}
+.vault-row .grow{display:grid;gap:2px;min-width:0}.vault-row .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vault-row .s{color:var(--muted);font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vault-sites{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}.vault-sites .chip{font-size:12px;min-height:0;padding:2px 8px}
+.site-tile{flex:none;width:38px;height:38px;border-radius:11px;display:grid;place-items:center;font-weight:700;font-size:17px}
+.vault-empty{display:grid;justify-items:center;text-align:center;gap:6px;padding:18px 12px;border:1px dashed var(--line);border-radius:14px}
+.vault-empty .btn{margin-top:6px}.vault-lock{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--brass-soft);color:var(--brass-text)}.vault-lock svg{width:22px;height:22px}
+.vault-search{width:100%;height:40px;border-radius:12px;border:1px solid var(--field-line);background:var(--field);padding:0 12px;font-size:15px}
+.vault-form{display:grid;gap:12px;padding:14px;border:1px solid var(--brass-line);border-radius:16px;background:var(--brass-soft);margin:4px 0 6px}
+.vault-form-h{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.vault-kind{width:auto;max-width:none;margin:0;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:3px}.vault-kind button{min-height:32px;padding:0 12px;font-size:13px;flex:none}
+.vault-kind button[aria-checked=true]{background:var(--tab-on);color:var(--brass-text);border-color:var(--brass-line)}
+.pass-row{display:flex;gap:8px;align-items:center}.pass-row input{flex:1;min-width:0}
+.vault-more summary{cursor:pointer;color:var(--muted);font-size:13.5px}.vault-more .field{margin-top:8px}
+@media (max-width:600px){.vault-row{flex-wrap:wrap}.vault-row .acts{width:100%;justify-content:flex-end}}
+.vault-empty .muted{font-size:14px;max-width:56ch}
