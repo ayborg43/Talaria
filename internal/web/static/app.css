@@ -1192,3 +1192,8 @@ a.ov-row:hover{background:var(--hover,rgba(0,0,0,.03))}
 .req-row .action-shown{margin-top:8px}
 @media (max-width:600px){.proj-acts{margin-left:0;width:100%}.proj-acts .btn{flex:1}}
 .proj-back{display:flex}.proj-back .btn{flex:none;min-height:34px;padding:6px 14px;font-size:13.5px}
+.face{display:inline-flex;flex:none;width:32px;height:32px;border-radius:50%;overflow:hidden;vertical-align:middle}.face svg{width:100%;height:100%;display:block}
+.msg-agent{display:flex;gap:10px;align-items:flex-start}.msg-agent>.face{margin-top:2px}.msg-agent>.msg-bot{flex:1;min-width:0}
+.chat-row{display:flex;gap:8px;align-items:flex-end;align-self:flex-start;max-width:min(92%,680px)}.chat-row>.chat-msg{min-width:0;max-width:none}
+.chat-note .when .face{margin-right:6px}
+h2.with-face{display:flex;align-items:center;gap:10px}

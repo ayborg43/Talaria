@@ -306,7 +306,7 @@ fun ChatScreen(
                             Box(Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
                                 when (r) {
                                     is Row.Day -> Text(r.label, Modifier.fillMaxWidth().padding(vertical = 10.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-                                    is Row.Msg -> MessageItem(r.m, repo, r.endsReply, r.latest, onOpenBrowser, onError = { sendError = it })
+                                    is Row.Msg -> MessageItem(r.m, repo, r.endsReply, r.latest, onOpenBrowser, onError = { sendError = it }, face = channel?.takeIf { it.agent_id.isNotEmpty() }, startsReply = r.startsReply)
                                 }
                             }
                         }
@@ -431,14 +431,21 @@ private fun WaitingRow(text: String, onDiscard: () -> Unit) {
 private fun Modifier.offsetY(dp: Float): Modifier = this.graphicsLayer { translationY = dp.dp.toPx() }
 
 @Composable
-private fun MessageItem(m: Message, repo: Repo, endsReply: Boolean, latest: Boolean, onOpenBrowser: () -> Unit, onError: (String) -> Unit) {
+private fun MessageItem(m: Message, repo: Repo, endsReply: Boolean, latest: Boolean, onOpenBrowser: () -> Unit, onError: (String) -> Unit, face: app.talaria.data.Channel? = null, startsReply: Boolean = false) {
     when (m.role) {
         "user" -> if (UPLOADED.matches(m.text)) Attachment(m.text, repo, onError) else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             Surface(Modifier.widthIn(max = 560.dp), color = MaterialTheme.extra.bubble, shape = RoundedCornerShape(24.dp, 24.dp, 8.dp, 24.dp)) {
                 SelectionContainer { Text(m.text, Modifier.padding(horizontal = 16.dp, vertical = 11.dp), style = MaterialTheme.typography.bodyLarge) }
             }
         }
-        "assistant" -> Column(Modifier.fillMaxWidth().padding(end = 8.dp)) {
+        // In a chat with one of your agents its face starts each reply.
+        "assistant" -> if (face != null) Row(Modifier.fillMaxWidth().padding(end = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (startsReply) app.talaria.ui.components.AgentAvatar(face.agent_id, face.agent, 30.dp) else androidx.compose.foundation.layout.Spacer(Modifier.size(30.dp))
+            Column(Modifier.weight(1f)) {
+                SelectionContainer { Markdown(m.text) }
+                if (endsReply) ReplyRow(m, repo, latest, onError)
+            }
+        } else Column(Modifier.fillMaxWidth().padding(end = 8.dp)) {
             SelectionContainer { Markdown(m.text) }
             if (endsReply) ReplyRow(m, repo, latest, onError)
         }

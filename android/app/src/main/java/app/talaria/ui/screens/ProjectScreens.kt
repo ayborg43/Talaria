@@ -504,7 +504,8 @@ private fun TeamTab(repo: Repo, pg: ProjectPageDto, onChanged: () -> Unit) {
         items(pg.team, key = { it.id }) { a ->
             Panel(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        app.talaria.ui.components.AgentAvatar(a.id, a.name, 40.dp)
                         Column(Modifier.weight(1f)) {
                             Text("${a.name} · ${a.role}", style = MaterialTheme.typography.titleSmall)
                             Text(
@@ -728,7 +729,8 @@ private fun ChatLine(e: JournalDto) {
     when (e.kind) {
         "chat", "answer" -> {
             val mine = e.kind == "chat"
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                if (!mine) app.talaria.ui.components.AgentAvatar(e.agent.ifEmpty { e.who }, e.who, 30.dp)
                 androidx.compose.material3.Surface(
                     shape = MaterialTheme.shapes.large,
                     color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
@@ -743,7 +745,10 @@ private fun ChatLine(e: JournalDto) {
             }
         }
         else -> Column(Modifier.fillMaxWidth().padding(start = 4.dp)) {
-            Text(time + " · " + e.who.ifEmpty { "you" } + " · " + (entryKinds[e.kind] ?: e.kind), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (e.agent.isNotEmpty()) app.talaria.ui.components.AgentAvatar(e.agent, e.who, 18.dp)
+                Text(time + " · " + e.who.ifEmpty { "you" } + " · " + (entryKinds[e.kind] ?: e.kind), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Text(e.text.take(400), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

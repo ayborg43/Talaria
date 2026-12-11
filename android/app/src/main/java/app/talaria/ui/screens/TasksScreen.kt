@@ -328,13 +328,10 @@ internal fun agentColor(name: String, extra: app.talaria.ui.theme.Extra, scheme:
 
 @Composable
 private fun AgentCard(a: PersonaDto, onChat: () -> Unit, onEdit: () -> Unit, onShare: () -> Unit, onDuplicate: () -> Unit, onRevert: () -> Unit) {
-    val c = agentColor(a.color, MaterialTheme.extra, MaterialTheme.colorScheme)
     Panel(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).clickable(onClick = onEdit)) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(Modifier.size(44.dp).clip(CircleShape).background(c.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
-                    Text(a.icon.ifBlank { a.name.take(1).uppercase() }, style = MaterialTheme.typography.titleMedium, color = c)
-                }
+                app.talaria.ui.components.AgentAvatar(a.id, a.name, 44.dp)
                 Column(Modifier.weight(1f)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(a.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))

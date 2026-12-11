@@ -641,6 +641,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 			if id := s.Convos.ActiveAgent(); id != "" && s.Agents != nil {
 				if a, ok := s.Agents.Own(id); ok {
 					ch["agent"] = a.Name
+					ch["agent_id"] = a.ID // the page draws the agent's face from it
 					if a.ReadOnly {
 						ch["read_only"] = "1"
 					}

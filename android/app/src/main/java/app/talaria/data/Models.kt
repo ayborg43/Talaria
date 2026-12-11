@@ -45,7 +45,7 @@ data class Worker(
 @Serializable
 data class Channel(
     val title: String = "", val icon: String = "", val color: String = "", val purpose: String = "",
-    val agent: String = "", val read_only: String = "",
+    val agent: String = "", val read_only: String = "", val agent_id: String = "",
 )
 
 @Serializable

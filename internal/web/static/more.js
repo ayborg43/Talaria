@@ -1608,7 +1608,7 @@ function agentsCard() {
   if (!AG.agents.length) card.append(h('div', { class: 'field-note', text: 'Give a job its own agent: a name, what it is for, how it should behave, and optionally its own model. For example “Inbox”, which only reads and sorts your mail. Each keeps its own conversation.' }));
   const rows = h('div', { class: 'rows' });
   for (const a of AG.agents) {
-    rows.append(h('div', { class: 'row' }, h('span', { class: 'chan-ico chan ' + a.color, text: a.icon || a.name.slice(0, 1).toUpperCase() }),
+    rows.append(h('div', { class: 'row' }, agentFace(a.id, a.name, 36),
       h('span', { class: 'grow' }, h('span', { class: 't', text: a.name + (a.active ? ' · open now' : '') }), h('span', { class: 's', text: [a.description || '', a.read_only ? 'Looks only' : 'Can act as you allow', a.scopes && a.scopes.length ? 'Tools: ' + a.scopes.join(', ') : '', a.profile ? 'Model ' + a.profile : ''].filter(Boolean).join(' · ') }), h('span', { class: 's', text: agentTrackLine(a) })),
       h('span', { class: 'acts keep' }, h('button', { class: 'btn small primary', type: 'button', text: 'Chat', onclick: () => chatWithAgent(a) }), h('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: () => openAgentForm(a) }),
         h('button', { class: 'btn small', type: 'button', text: 'Copy', title: 'Make a copy to try a variant', onclick: async () => { try { const d = await api('/api/personas', { method: 'POST', body: { action: 'duplicate', id: a.id } }); AG.agents = d.agents || []; toast('Copied as “' + d.saved + '”.'); if (S.tab === 'agents') renderAgentsPage(); } catch (e) { failed(e); } } }),
@@ -1663,7 +1663,7 @@ function rosterCard() {
   const draw = (busy) => {
     rows.replaceChildren(...AG.agents.map((a) => h('div', { class: 'row convo' },
       h('button', { class: 'rowbtn', type: 'button', onclick: () => { closeSheet(); chatWithAgent(a); } },
-        h('span', { class: 'chan-ico chan ' + a.color, text: a.icon || a.name.slice(0, 1).toUpperCase() }),
+        agentFace(a.id, a.name, 32),
         h('span', { class: 'grow' }, h('span', { class: 't', text: a.name }), h('span', { class: 's', text: boardLine(a.instructions, 70) })),
         busy.has(a.name.toLowerCase()) ? h('span', { class: 'pill brass', text: 'WORKING' }) : null),
       h('span', { class: 'acts keep' }, h('button', { class: 'btn small', type: 'button', title: 'Hand one message to ' + a.name, 'aria-label': 'Mention ' + a.name, text: '@', onclick: () => {
@@ -3107,8 +3107,9 @@ function chatDraw(changed) {
       if (e.day !== day) { day = e.day; rows.push(h('div', { class: 'chat-day', text: new Date(e.day + 'T12:00').toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }) })); }
       const when = fmtTime(new Date(e.at));
       if (e.kind === 'chat') rows.push(h('div', { class: 'chat-msg me' }, h('div', { class: 'chat-who', text: (e.who || 'You') + ' · ' + when }), h('div', { class: 'chat-text', text: e.text })));
-      else if (e.kind === 'answer') rows.push(h('div', { class: 'chat-msg them' }, h('div', { class: 'chat-who', text: e.who + ' · ' + when }), h('div', { class: 'chat-text' }, markdown(e.text))));
-      else rows.push(h('div', { class: 'chat-note' }, h('span', { class: 'when', text: when + ' · ' + (e.who || 'you') + ' · ' + (ENTRY_KIND[e.kind] || e.kind) }),
+      else if (e.kind === 'answer') rows.push(h('div', { class: 'chat-row' }, agentFace(e.agent || e.who, e.who, 32),
+        h('div', { class: 'chat-msg them' }, h('div', { class: 'chat-who', text: e.who + ' · ' + when }), h('div', { class: 'chat-text' }, markdown(e.text)))));
+      else rows.push(h('div', { class: 'chat-note' }, h('span', { class: 'when' }, e.agent ? agentFace(e.agent, e.who, 18) : null, when + ' · ' + (e.who || 'you') + ' · ' + (ENTRY_KIND[e.kind] || e.kind)),
         h('div', { class: 'journal-text', text: e.text.length > 400 ? e.text.slice(0, 399) + '…' : e.text })));
     }
     if (!rows.length) rows.push(h('div', { class: 'empty', text: CHAT.work ? 'Nothing yet. Write to one of the staff or to everyone. Their plans, results and reports show here as they happen.' : 'No messages yet.' }));
@@ -3193,7 +3194,7 @@ function teamCard(pg) {
         if (!armed) { armed = true; rm.textContent = 'Tap again'; setTimeout(() => { armed = false; rm.textContent = 'Let go'; }, 4000); return; }
         teamAct({ action: 'let_go', agent: a.id }, a.name + ' has left the project.');
       });
-      return h('div', { class: 'row staff-row' },
+      return h('div', { class: 'row staff-row' }, agentFace(a.id, a.name, 36),
         h('span', { class: 'grow' }, h('span', { class: 't', text: a.name + ' · ' + a.role }),
           h('span', { class: 's', text: (m ? m.name : 'the chat’s model') + ' · ' + staffAccess(a) })),
         a.paused ? h('span', { class: 'pill quiet', text: 'Paused' }) : null,
@@ -3416,7 +3417,7 @@ function staffPage() {
   const t = pg && (pg.today || []).find((x) => x.agent === aid);
   const a = pg && (pg.team || []).find((x) => x.id === aid);
   if (!t || !a) return [h('div', { class: 'btn-row' }, back), h('div', { class: 'card empty', text: 'They are not on this project’s staff.' })];
-  const day = h('div', { class: 'card proj-head' }, h('h2', null, a.name, h('small', { text: a.role })), todayRow(pg, t, false));
+  const day = h('div', { class: 'card proj-head' }, h('h2', { class: 'with-face' }, agentFace(a.id, a.name, 34), a.name, h('small', { text: a.role })), todayRow(pg, t, false));
   const next = h('div', { class: 'card proj-head' }, h('h2', null, 'Wants to do next'));
   if (!t.next.length) next.append(h('div', { class: 'empty', text: 'Its next report says. Until then, you can add things to its next plan below.' }));
   else next.append(h('div', { class: 'rows' }, t.next.map((x) => h('div', { class: 'staff-row' }, h('span', { class: 'grow', text: x }),

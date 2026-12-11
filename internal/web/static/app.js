@@ -370,6 +370,7 @@ function buildBlock(b, isLast) {
   }
   body.append(markdown(b.m.text || ''));
   if (!streaming && b.m.profile) body.append(replyMeta(b.m, isLast));
+  if (S.channel && S.channel.agent_id) return h('div', { class: 'msg-agent' }, agentFace(S.channel.agent_id, S.channel.agent, 30), body); // a reply from one of your agents shows its face
   return body;
 }
 
@@ -402,7 +403,7 @@ function replyMeta(m, isLast) {
 }
 function signature(b, isLast) {
   if (b.kind === 'tools') return b.items.map((t) => t.state + t.ms).join();
-  if (b.kind === 'assistant') return b.m.text + (isLast && working() ? '|' : '') + '|' + (b.m.model || '') + (b.m.profile || '') + (b.m.vote || '') + (isLast ? 'L' : '') + (S.speak && S.speak.available ? 'S' : '');
+  if (b.kind === 'assistant') return b.m.text + (S.channel && S.channel.agent_id || '') + (isLast && working() ? '|' : '') + '|' + (b.m.model || '') + (b.m.profile || '') + (b.m.vote || '') + (isLast ? 'L' : '') + (S.speak && S.speak.available ? 'S' : '');
   return b.m.text + '|' + b.m.state;
 }
 
@@ -928,6 +929,46 @@ function route() {
 window.addEventListener('hashchange', route);
 
 // ---------- today ----------
+// Each agent has a face of its own, made from its id: a colour, a head, eyes, a mouth and what sits on top, picked
+// by a hash so the same agent looks the same everywhere (the Android app makes it the same way, in Avatar.kt) and
+// nothing is stored or fetched. It is built element by element from numbers, never from the agent's words.
+function faceHash(seed) {
+  let x = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i++) { x ^= seed.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; }
+  return x >>> 0;
+}
+function faceSvg(seed) {
+  const x = faceHash(String(seed || '?')), bg = 'hsl(' + ((x >>> 24) % 24) * 15 + ',58%,66%)', ink = '#2B2620', head = '#FFF8EC';
+  const shape = (x >>> 4) % 3, eyes = (x >>> 8) % 5, mouth = (x >>> 12) % 5, top = (x >>> 16) % 4, cheeks = (x >>> 20) & 1;
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 40 40'); svg.setAttribute('aria-hidden', 'true');
+  const add = (tag, a) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); svg.append(e); };
+  const line = (d) => add('path', { d, fill: 'none', stroke: ink, 'stroke-width': 1.6, 'stroke-linecap': 'round' });
+  const box = (x0, y0, w, hh, r, fill, edge) => add('rect', Object.assign({ x: x0, y: y0, width: w, height: hh, rx: r, fill }, edge ? { stroke: ink, 'stroke-width': 1.2 } : {}));
+  add('circle', { cx: 20, cy: 20, r: 20, fill: bg });
+  if (top === 1 || top === 3) { line('M20 12V7.5'); add('circle', { cx: 20, cy: 6.5, r: 2, fill: head, stroke: ink, 'stroke-width': 1.2 }); }
+  if (top === 2 || top === 3) { box(7, 17.5, 4, 7, 1.5, head, true); box(29, 17.5, 4, 7, 1.5, head, true); }
+  box(10, 12, 20, 18, [4.5, 9, 2.5][shape], head, true);
+  if (eyes === 0) { add('circle', { cx: 16, cy: 20, r: 1.8, fill: ink }); add('circle', { cx: 24, cy: 20, r: 1.8, fill: ink }); }
+  else if (eyes === 1) { add('ellipse', { cx: 16, cy: 20, rx: 1.5, ry: 2.5, fill: ink }); add('ellipse', { cx: 24, cy: 20, rx: 1.5, ry: 2.5, fill: ink }); }
+  else if (eyes === 2) line('M14.5 21q1.5-2.2 3 0M22.5 21q1.5-2.2 3 0');
+  else if (eyes === 3) { box(14.6, 18.6, 2.8, 2.8, 0.6, ink); box(22.6, 18.6, 2.8, 2.8, 0.6, ink); }
+  else { box(13, 18, 14, 4, 2, ink); add('circle', { cx: 16.5, cy: 20, r: 1, fill: bg }); add('circle', { cx: 23.5, cy: 20, r: 1, fill: bg }); }
+  if (mouth === 0) line('M17 25q3 2.6 6 0');
+  else if (mouth === 1) line('M17.5 25.6h5');
+  else if (mouth === 2) add('circle', { cx: 20, cy: 25.6, r: 1.5, fill: ink });
+  else if (mouth === 3) { box(16.5, 24, 7, 3.2, 1.2, ink); add('path', { d: 'M16.8 25.6h6.4', stroke: head, 'stroke-width': 0.8 }); }
+  else line('M18.5 25.2q1.5 1.6 3 0');
+  if (cheeks) { add('circle', { cx: 13.6, cy: 24.2, r: 1.4, fill: bg, opacity: 0.75 }); add('circle', { cx: 26.4, cy: 24.2, r: 1.4, fill: bg, opacity: 0.75 }); }
+  return svg;
+}
+// agentFace is an agent's face as an element, size pixels across, named for whoever reads the page aloud.
+function agentFace(seed, name, size) {
+  const el = h('span', { class: 'face', role: 'img', 'aria-label': name || 'Agent', title: name || '' });
+  el.append(faceSvg(seed));
+  if (size) { el.style.width = size + 'px'; el.style.height = size + 'px'; }
+  return el;
+}
 const TINTS = [['var(--info-tint)', 'var(--info)'], ['var(--brass-tint)', 'var(--brass-text)'], ['var(--ok-tint)', 'var(--ok)'], ['var(--bad-tint)', 'var(--bad)']];
 const BARS = ['var(--brass)', 'var(--info)', 'var(--ok)', 'var(--coral)'];
 async function loadToday(fresh) {
