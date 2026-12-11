@@ -611,7 +611,7 @@ In a chat, `/log` (`!log` in Discord) shows that chat's last ten calls. Turn the
 and does everything else on its own: running commands, writing files, browsing, saving notes and skills, scheduling, messaging
 you. Deleting means removing files or folders (`rm`, `find -delete`, `git clean`, `git reset --hard`, a force-push, dropping a
 database or a container, uninstalling packages and the like), deleting a skill, a schedule or a goal. Posting means the `x_post`
-tool, and clicking, typing or filling a form in the browser on X, Facebook, Instagram, Threads, LinkedIn, TikTok, Reddit,
+and `social_post` tools, and clicking, typing or filling a form in the browser on X, Facebook, Instagram, Threads, LinkedIn, TikTok, Reddit,
 Bluesky and similar sites (add your own with `"policy": {"social_sites": ["example.com"]}`). Tools declare this themselves, so a
 connected service's `post`, `tweet` or `publish` tool counts as posting too.
 
@@ -1774,6 +1774,26 @@ An agent can work on a code repository and propose its changes as a pull request
   settings under Applications; for one repository only, sign in yourself with a fine-grained token (`gh auth login --with-token`). It needs `gh`
   installed where the tools run, which it cannot do for you. You can also sign in yourself: `gh auth login`, then `gh auth setup-git`.
 - These tools are the `git` tool area. The SaaS template's Engineer has it; a staff member hired before needs `git` ticked under its tool areas.
+
+### Social media posts
+
+`social_post` posts on X, LinkedIn, Facebook, Instagram, Threads, Bluesky, Reddit, Mastodon, or a site you add with
+`"policy": {"social_sites": [...]}`. The agent writes the whole post (text, with an optional link, and a subreddit, page
+or group where the site has them), and you read it word for word before anything goes out.
+
+- **It always asks.** In your own chat, the approval shows the whole post. A project's staff cannot ask while they
+  work, so their post waits on the project's **Needs you** (and shows in its chat). There you can **change the words**
+  before you tap **Allow and post**: it goes out exactly as you leave it, and the staff member is told what you changed.
+- **How it goes out.** On X, through X's API when an X token is set. Anywhere else, through Talaria's browser: a short
+  run of its own, on the agent's model, that may type only the words of the allowed post, and only on that post's
+  site. Anything else it tries to type is refused, as is any click on another social site, whatever "always allow"
+  you have set. It cannot attach pictures or video yet.
+- **Signing in.** The browser has to be signed in to the site once: in your own chat, ask Talaria to open the site and
+  tap **Open browser** on the card to sign in yourself. A post that finds the site signed out is not posted. You get
+  a notification saying so, and the staff member can ask again once you have signed in. The browser needs to be on
+  where the tools run (it is in the workspace container).
+- The SaaS template's growth marketer has the `social` tool area. A staff member hired earlier needs `social` ticked
+  under its tool areas. It does not need `browser`: the post's own run uses the browser.
 
 ### A project's chat
 

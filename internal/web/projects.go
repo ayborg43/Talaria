@@ -15,6 +15,7 @@ import (
 	"talaria/internal/kanban"
 	"talaria/internal/persona"
 	"talaria/internal/project"
+	"talaria/internal/social"
 )
 
 // projectView is a project as the app shows it: the project, and how its day is going.
@@ -215,6 +216,12 @@ func (s *Server) workdayState(p project.Project, days int, agent string) map[str
 	for i := range acts {
 		if s.Scrub != nil {
 			acts[i].Shown, acts[i].Result = s.Scrub(acts[i].Shown), s.Scrub(acts[i].Result)
+		}
+		if acts[i].Tool == "social_post" && acts[i].Status == project.ActionPending { // its words, to change before allowing
+			acts[i].Post, acts[i].PostAdd = social.TextOf(acts[i].Args), social.AddedTo(acts[i].Args)
+			if s.Scrub != nil {
+				acts[i].Post = s.Scrub(acts[i].Post)
+			}
 		}
 		acts[i].Args = "" // the page shows what the call does; its raw arguments stay on the server
 	}
@@ -574,12 +581,31 @@ func (s *Server) teamPost(w http.ResponseWriter, r *http.Request, p project.Proj
 		if action == "refuse_action" {
 			to = project.ActionRefused
 		}
+		// A post may be edited before it is allowed: it then goes out as the person wrote it, and the staff member is told.
+		edited := ""
+		if text := strings.TrimSpace(in.Text); to == project.ActionAllowed && act.Tool == "social_post" && text != "" && text != strings.TrimSpace(social.TextOf(act.Args)) {
+			args, shown, err := social.Edited(act.Args, text)
+			if err != nil {
+				fail(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if ok, err := s.Projects.Amend(p.ID, act.ID, args, shown); err != nil || !ok {
+				fail(w, http.StatusConflict, "that request no longer waits: it was answered already or let go")
+				return
+			}
+			act.Args, act.Shown, edited = args, shown, text
+		}
 		if ok, err := s.Projects.Settle(p.ID, act.ID, project.ActionPending, to, ""); err != nil || !ok {
 			fail(w, http.StatusConflict, "that request no longer waits: it was answered already or let go")
 			return
 		}
 		if to == project.ActionAllowed {
-			s.Projects.Log(p.ID, act.Agent, "you", project.EntryAction, "Allowed: "+act.Describe())
+			if edited != "" {
+				s.Projects.Log(p.ID, act.Agent, "you", project.EntryAction, "Allowed, with your changes: "+act.Describe())
+				s.Projects.Instruct(p.ID, []string{act.Agent}, false, "The person changed your post before allowing it. It goes out as they wrote it:\n"+edited)
+			} else {
+				s.Projects.Log(p.ID, act.Agent, "you", project.EntryAction, "Allowed: "+act.Describe())
+			}
 			if s.ProjectsKick != nil {
 				s.ProjectsKick()
 			}

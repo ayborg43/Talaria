@@ -921,15 +921,27 @@ private fun TodayTab(repo: Repo, pg: ProjectPageDto, onChanged: () -> Unit, onWa
             items(waiting, key = { "a" + it.id }) { x ->
                 Panel(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp)) {
-                        Text("${x.who} · ${x.tool}", style = MaterialTheme.typography.titleSmall)
+                        val isPost = x.tool == "social_post"
+                        // A post can be changed before it is allowed: it goes out exactly as it is left here.
+                        val orig = remember(x.id) { if (isPost) x.post else "" }
+                        var post by remember(x.id) { mutableStateOf(orig) }
+                        Text("${x.who} · ${if (isPost) "a post" else x.tool}", style = MaterialTheme.typography.titleSmall)
                         Text(app.talaria.ui.ago(x.at), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (x.flagged) { Gap(4.dp); Text("Asked after reading outside content: check it was not steered.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.extra.bad) }
                         Gap(6.dp)
-                        Text(x.shown.take(1500), style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
+                        if (isPost) {
+                            Text(x.shown.lineSequence().first() + " You can change it first: it goes out exactly as you leave it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Gap(4.dp)
+                            OutlinedTextField(post, { post = it.take(5000) }, minLines = 3, maxLines = 12, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium)
+                            if (x.post_add.isNotBlank()) Text("Then, on a line of its own: " + x.post_add, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else Text(x.shown.take(1500), style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
                         if (x.why.isNotBlank()) { Gap(4.dp); Text(x.why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         Gap(8.dp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { a.act("action" to "allow_action", "action_id" to x.id) }, enabled = !busy, shape = MaterialTheme.shapes.medium) { Text("Allow") }
+                            Button(onClick = {
+                                if (isPost && post.trim() != orig.trim()) a.act("action" to "allow_action", "action_id" to x.id, "text" to post)
+                                else a.act("action" to "allow_action", "action_id" to x.id)
+                            }, enabled = !busy && (!isPost || post.isNotBlank()), shape = MaterialTheme.shapes.medium) { Text(if (isPost) "Allow and post" else "Allow") }
                             SecondaryButton(onClick = { refusing = x }, enabled = !busy, shape = MaterialTheme.shapes.medium) { Text("Don’t allow") }
                         }
                     }

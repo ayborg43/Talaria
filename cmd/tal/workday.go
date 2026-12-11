@@ -236,8 +236,8 @@ func (w *workday) actions(ctl cron.Control, list []project.Project, now time.Tim
 			w.projects.Settle(act.Project, act.ID, project.ActionAllowed, project.ActionFailed, "not run: the project or the staff member who asked is gone")
 			continue
 		}
-		if busy(ctl, p) {
-			continue
+		if p.Status != project.Active || (w.open != nil && !w.open(p)) || busy(ctl, p) {
+			continue // a paused project, or one past its limit, carries it out once it opens again
 		}
 		job := cron.Job{Name: a.Name + ": " + act.Tool + " (approved)", Prompt: "(an approved request)", Gateway: project.Gateway, ChatID: p.ChatID, Agent: a.Name,
 			Session: project.SessionAction, Action: act.ID, TimeoutSec: 10 * 60}

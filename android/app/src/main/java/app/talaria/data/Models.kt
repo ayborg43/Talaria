@@ -190,6 +190,8 @@ data class ProjectTemplateDto(val id: String = "", val name: String = "", val ab
 @Serializable
 data class ActionDto(
     val id: Long = 0, val agent: String = "", val who: String = "", val tool: String = "", val shown: String = "", val why: String = "",
+    /** For a post, its words, which you can change before allowing it. */
+    val post: String = "", val post_add: String = "",
     val flagged: Boolean = false, val at: String = "", val status: String = "", val result: String = "", val settled: String = "",
 )
 

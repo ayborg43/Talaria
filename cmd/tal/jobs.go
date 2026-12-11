@@ -93,6 +93,9 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 			held = err
 		}
 		if held != nil {
+			if j.Session == project.SessionAction && j.Action > 0 { // it did not run: it waits, allowed, for the project to open
+				r.rt.Projects().Settle(proj.ID, j.Action, project.ActionRunning, project.ActionAllowed, "")
+			}
 			if j.Kind == cron.KindTask {
 				return "", cron.Final(held)
 			}
@@ -590,6 +593,9 @@ func (r *jobRunner) carryOut(ctx context.Context, a *agent.Agent, work *project.
 		return "Carried out with approval: " + act.Describe() + "\n\n" + text, nil
 	}
 	st.Log(act.Project, act.Agent, act.Who, project.EntryAction, "Allowed, but it failed: "+act.Describe()+"\n"+short)
+	if r.notify != nil { // what you allowed did not happen: a post that needs a sign-in, say
+		r.notify(work.Project.Name+": what you allowed did not go through", short, "/#projects/"+act.Project)
+	}
 	st.Instruct(act.Project, []string{act.Agent}, false, "Your request was allowed, but carrying it out failed: "+act.Describe()+"\nError: "+short)
 	err = errors.New(text)
 	if a.Acted() {

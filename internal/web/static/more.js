@@ -3416,6 +3416,7 @@ function staffPage() {
 // Needs you: what staff wanted to do that needs your approval. Each was kept exactly as asked; allowing it runs that
 // call as it is, later, without asking a model again.
 const ACTION_STATE = { allowed: 'Allowed: starts when there is room', running: 'Running now', done: 'Done', failed: 'Failed', refused: 'Not allowed', expired: 'Not answered in a week' };
+const POST_EDIT = {};
 function needsYouCards(pg) {
   const acts = pg.actions || [];
   const open = acts.filter((a) => a.status === 'pending'), moving = acts.filter((a) => a.status === 'allowed' || a.status === 'running'), past = acts.filter((a) => !['pending', 'allowed', 'running'].includes(a.status));
@@ -3429,13 +3430,31 @@ function needsYouCards(pg) {
       if (why === null) return;
       teamAct({ action: 'refuse_action', action_id: a.id, why }, 'Not allowed: ' + a.who + ' is told.');
     });
+    // A post can be edited before it is allowed: it goes out as you leave it here.
+    let post = null, orig = '';
+    if (a.tool === 'social_post') {
+      orig = a.post || '';
+      post = h('textarea', { class: 'post-edit', rows: Math.min(12, Math.max(3, orig.split('\n').length + 1)), 'aria-label': 'The post' });
+      post.value = POST_EDIT[a.id] ?? orig; // what you have typed so far outlives the page being drawn again
+      post.addEventListener('input', () => { POST_EDIT[a.id] = post.value; });
+    }
+    const head = post ? (a.shown || '').split('\n')[0] : '';
     card.append(h('div', { class: 'day-row' },
-      h('div', { class: 'day-head' }, h('b', { text: a.who }), h('span', { class: 'muted', text: ' · ' + a.tool + ' · ' + fmtWhen(new Date(a.at)) })),
+      h('div', { class: 'day-head' }, h('b', { text: a.who }), h('span', { class: 'muted', text: ' · ' + (post ? 'a post' : a.tool) + ' · ' + fmtWhen(new Date(a.at)) })),
       a.flagged ? h('div', { class: 'note', text: 'Asked after reading outside content (a page, a mail or another agent’s work): check it was not steered.' }) : null,
-      h('pre', { class: 'action-shown', text: a.shown }),
+      post ? h('div', { class: 'field-note', text: head + ' You can change it here first: it goes out exactly as you leave it.' }) : h('pre', { class: 'action-shown', text: a.shown }),
+      post,
+      post && a.post_add ? h('div', { class: 'muted', text: 'Then, on a line of its own: ' + a.post_add }) : null,
       a.why ? h('div', { class: 'muted', text: a.why }) : null,
       h('div', { class: 'btn-row' },
-        h('button', { class: 'btn small primary', type: 'button', text: 'Allow', onclick: () => teamAct({ action: 'allow_action', action_id: a.id }, 'Allowed: it runs as soon as the project has room.') }),
+        h('button', { class: 'btn small primary', type: 'button', text: post ? 'Allow and post' : 'Allow', onclick: () => {
+          const body = { action: 'allow_action', action_id: a.id };
+          if (post && post.value.trim() !== orig.trim()) {
+            if (!post.value.trim()) { toast('The post is empty.'); return; }
+            body.text = post.value;
+          }
+          teamAct(body, post ? 'Allowed: it is posted as soon as the project has room.' : 'Allowed: it runs as soon as the project has room.');
+        } }),
         refuse)));
   }
   for (const a of moving.concat(past.slice(0, 5))) {

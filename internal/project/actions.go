@@ -51,6 +51,8 @@ type Action struct {
 	Status  string    `json:"status"`
 	Result  string    `json:"result,omitempty"`
 	Settled time.Time `json:"settled,omitzero"`
+	Post    string    `json:"post,omitempty"`     // for the page: a post's words, which the person may change before allowing it (not stored)
+	PostAdd string    `json:"post_add,omitempty"` // for the page: what goes out after them, which is not changed there (its link)
 }
 
 const actionCols = `id, project, agent, who, card, tool, args, shown, why, flagged, at, status, result, settled`
@@ -170,6 +172,25 @@ func (s *Store) Settle(project string, id int64, from, to, result string) (bool,
 			settled = s.now().UnixNano()
 		}
 		res, err := db.Exec(`UPDATE project_actions SET status = ?, result = ?, settled = ? WHERE project = ? AND id = ? AND status = ?`, to, cut(result, 4000), settled, project, id, from)
+		if err != nil {
+			return err
+		}
+		n, _ := res.RowsAffected()
+		ok = n == 1
+		return nil
+	})
+	return ok, err
+}
+
+// Amend changes what a request that still waits will do, when the person edits it before allowing it (a post's
+// words). It says whether the request still waited.
+func (s *Store) Amend(project string, id int64, args, shown string) (bool, error) {
+	if len(args) > maxActionArgs {
+		return false, errors.New("that is too long to keep")
+	}
+	var ok bool
+	err := s.with(func(db *sql.DB) error {
+		res, err := db.Exec(`UPDATE project_actions SET args = ?, shown = ? WHERE project = ? AND id = ? AND status = ?`, args, cut(shown, 4000), project, id, ActionPending)
 		if err != nil {
 			return err
 		}

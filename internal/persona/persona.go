@@ -57,7 +57,7 @@ func ToolGroup(name string) string {
 		return "phone"
 	case name == "docs_search" || name == "docs_read" || name == "session_search":
 		return "docs"
-	case strings.HasPrefix(name, "x_") || name == "telegram_notify":
+	case strings.HasPrefix(name, "x_") || name == "telegram_notify" || name == "social_post":
 		return "social"
 	case strings.HasPrefix(name, "finance_"):
 		return "finance"

@@ -15,7 +15,7 @@ import (
 // outlast the conversation or run with nobody watching: a file written (a
 // startup script, a setting) acts later, and a saved skill, scheduled job, task,
 // goal or watch steers the agent when no one is there to approve what it does.
-var DefaultNoRemember = []string{"shell", "write_file", "skill_save", "cron_add", "task_start", "kanban_add", "kanban_move", "git_pr", "goal_create", "watch_create", "watch_update", "goal_update", "agent_create", "project_create", "project_staff", "x_post", "phone_do"}
+var DefaultNoRemember = []string{"shell", "write_file", "skill_save", "cron_add", "task_start", "kanban_add", "kanban_move", "git_pr", "goal_create", "watch_create", "watch_update", "goal_update", "agent_create", "project_create", "project_staff", "x_post", "social_post", "phone_do"}
 
 // DefaultSessionRemember lists the tools one approval covers for the rest of
 // the conversation, unless the config says otherwise. These are the tools an
@@ -65,7 +65,7 @@ var knownTools = map[string]bool{
 	"watch_create": true, "watch_list": true, "watch_update": true,
 	"web_fetch": true, "web_search": true,
 	"write_file": true,
-	"x_mentions": true, "x_post": true,
+	"x_mentions": true, "x_post": true, "social_post": true,
 }
 
 // Policy is the configured permission rules.

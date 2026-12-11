@@ -452,3 +452,56 @@ func TestTemplatesOverviewAndExportImport(t *testing.T) {
 		t.Fatalf("a wrong file gave %d", resp.StatusCode)
 	}
 }
+
+// A post a staff member asks to make can be changed before it is allowed: it is then kept as changed, checked again,
+// and the staff member is told.
+func TestAPostCanBeEditedBeforeItIsAllowed(t *testing.T) {
+	r, _, _ := boardRig(t)
+	r.srv.Projects = &project.Store{Path: r.srv.Cards.Path}
+	r.srv.Staffing = &project.Staffing{Agents: r.srv.Agents,
+		Models: func() []project.Model { return []project.Model{{Name: "cheap", Session: 0.01, Priced: true}} }}
+	_, v := r.projects(map[string]any{"action": "add", "name": "Acme", "brief": "Sell shoes.", "spend_per_day": 3})
+	id := v.Project
+	_, body := r.do("POST", "/api/projects", map[string]any{"id": id, "action": "propose_staff", "template": "saas"})
+	var prop struct {
+		Proposal []project.Hire `json:"proposal"`
+	}
+	json.Unmarshal(body, &prop)
+	r.do("POST", "/api/projects", map[string]any{"id": id, "action": "hire", "staff": prop.Proposal})
+	mia := r.srv.Agents.Team(id)[3]
+	ask := func(args string) project.Action {
+		a, _, err := r.srv.Projects.Ask(project.Action{Project: id, Agent: mia.ID, Who: mia.Name, Tool: "social_post", Args: args, Shown: "Post on X, in your name:\n\nfirst"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a := ask(`{"site":"x.com","text":"first"}`)
+	_, body = r.do("GET", "/api/projects/"+id, nil)
+	if !strings.Contains(string(body), `"post":"first"`) || strings.Contains(string(body), `\"site\"`) {
+		t.Fatalf("the page gets the post's words, and never the raw call: %s", body)
+	}
+	if resp, _ := r.do("POST", "/api/projects", map[string]any{"id": id, "action": "allow_action", "action_id": a.ID, "text": strings.Repeat("a", 300)}); resp.StatusCode != 400 {
+		t.Fatalf("an edit too long for X gave %d", resp.StatusCode)
+	}
+	if got, _ := r.srv.Projects.ActionOf(id, a.ID); got.Status != project.ActionPending || got.Args != `{"site":"x.com","text":"first"}` {
+		t.Fatalf("a refused edit changes nothing: %+v", got)
+	}
+	if resp, body := r.do("POST", "/api/projects", map[string]any{"id": id, "action": "allow_action", "action_id": a.ID, "text": "second, better"}); resp.StatusCode != 200 {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	got, _ := r.srv.Projects.ActionOf(id, a.ID)
+	if got.Status != project.ActionAllowed || !strings.Contains(got.Args, `"text":"second, better"`) || !strings.Contains(got.Shown, "second, better") {
+		t.Fatalf("%+v", got)
+	}
+	msgs, _ := r.srv.Projects.Messages(id, 10)
+	if len(msgs) == 0 || !strings.Contains(msgs[0].Text, "changed your post") {
+		t.Fatalf("the staff member is told: %+v", msgs)
+	}
+	// Another call's arguments are never changed by a text sent with its allowing.
+	other, _, _ := r.srv.Projects.Ask(project.Action{Project: id, Agent: mia.ID, Who: mia.Name, Tool: "shell", Args: `{"command":"ls"}`})
+	r.do("POST", "/api/projects", map[string]any{"id": id, "action": "allow_action", "action_id": other.ID, "text": "rm -rf /"})
+	if got, _ := r.srv.Projects.ActionOf(id, other.ID); got.Args != `{"command":"ls"}` || got.Status != project.ActionAllowed {
+		t.Fatalf("%+v", got)
+	}
+}

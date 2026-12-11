@@ -33,7 +33,7 @@ type Category struct {
 var Categories = []Category{
 	{ID: "email", Title: "Send email", Detail: "Sending a message or a reply from your mailbox.", Tools: []string{"email_send", "email_reply"}, Risky: true},
 	{ID: "calendar", Title: "Change your calendar", Detail: "Adding, changing or deleting events.", Tools: []string{"calendar_add", "calendar_update", "calendar_delete"}},
-	{ID: "social", Title: "Post on X", Detail: "Publishing a post in your name.", Tools: []string{"x_post"}, Risky: true},
+	{ID: "social", Title: "Post on social media", Detail: "Publishing a post in your name, on X or another social site.", Tools: []string{"x_post", "social_post"}, Risky: true},
 	{ID: "commands", Title: "Run commands", Detail: "Anything typed in a shell on the agent's computer.", Tools: []string{"shell"}, Risky: true},
 	{ID: "files", Title: "Write and delete files", Detail: "Saving or changing files, filling in PDF forms, deleting kept files, and files in a code repository outside a project's folder.", Tools: []string{"write_file", "git_write", "pdf_form_fill", "files_delete"}, Risky: true},
 	{ID: "code", Title: "Push code and open pull requests", Detail: "Pushing a branch of a code repository to its host and opening a pull request, where others can see it.", Tools: []string{"git_pr"}, Risky: true},

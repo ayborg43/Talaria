@@ -89,3 +89,53 @@ func TestAChatSessionPostsItsAnswer(t *testing.T) {
 		t.Fatal("the instruction should still wait for Mia's next work session")
 	}
 }
+
+// A request allowed while its project is paused, or past its limit, waits, allowed, until the project opens again: it
+// is not started only to be refused, which left it marked as running for good.
+func TestAnAllowedRequestWaitsForAPausedProject(t *testing.T) {
+	r := newDayRig(t)
+	mia, _ := r.agents.Member(r.p.ID, "Mia")
+	act, _, err := r.w.projects.Ask(project.Action{Project: r.p.ID, Agent: mia.ID, Who: "Mia", Tool: "social_post", Args: `{"site":"x","text":"hi"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.w.projects.Settle(r.p.ID, act.ID, project.ActionPending, project.ActionAllowed, "")
+	r.w.projects.Update(r.p.ID, func(p *project.Project) { p.Status = project.Paused })
+	if got := r.at(22, 0); len(got) != 0 {
+		t.Fatalf("started in a paused project: %v", got)
+	}
+	r.w.projects.Update(r.p.ID, func(p *project.Project) { p.Status = project.Active })
+	r.open = false
+	if got := r.at(22, 1); len(got) != 0 {
+		t.Fatalf("started past the limit: %v", got)
+	}
+	if a, _ := r.w.projects.ActionOf(r.p.ID, act.ID); a.Status != project.ActionAllowed {
+		t.Fatalf("it should still wait, allowed: %s", a.Status)
+	}
+	r.open = true
+	if got := r.at(22, 2); !slices.Equal(got, []string{"Mia:action"}) {
+		t.Fatalf("it did not start once open: %v", got)
+	}
+}
+
+// A request's run that finds its project paused puts it back to wait, allowed.
+func TestAnActionRunInAPausedProjectGoesBackToWaiting(t *testing.T) {
+	home := t.TempDir()
+	db := filepath.Join(home, "sessions.db")
+	projects := &project.Store{Path: db}
+	rt := app.Open(app.Config{Home: home, Provider: &spy{}, Model: "m", Env: execenv.Local{}, Projects: projects, Cards: &kanban.Store{Path: db}})
+	t.Cleanup(rt.Close)
+	p, _ := projects.Add(project.Project{Name: "Acme", Brief: "Shoes.", SpendPerDay: 2})
+	agents := &persona.Store{Path: filepath.Join(home, "agents.json")}
+	mia, _ := agents.Save(persona.Agent{Project: p.ID, Role: "Marketer", Name: "Mia", Instructions: "You market."})
+	act, _, _ := projects.Ask(project.Action{Project: p.ID, Agent: mia.ID, Who: "Mia", Tool: "social_post", Args: `{"site":"x","text":"hi"}`})
+	projects.Settle(p.ID, act.ID, project.ActionPending, project.ActionRunning, "")
+	projects.Update(p.ID, func(q *project.Project) { q.Status = project.Paused })
+	r := &jobRunner{rt: rt, allowed: map[int64]bool{1: true}, agents: agents}
+	if _, err := r.run(context.Background(), cron.Job{ID: "ja", Kind: cron.KindTask, Gateway: "web", ChatID: p.ChatID, Agent: "Mia", Session: project.SessionAction, Action: act.ID}); err == nil {
+		t.Fatal("it should not run")
+	}
+	if a, _ := projects.ActionOf(p.ID, act.ID); a.Status != project.ActionAllowed {
+		t.Fatalf("%s", a.Status)
+	}
+}

@@ -262,10 +262,11 @@ func (rt *Runtime) offerBrowser(ag *agent.Agent, env execenv.Env) {
 	ag.Tools.RemovePrefix(browser.Prefix)
 	ag.Tools.RemovePrefix("vault_")
 	mgr := rt.browserFor(env)
+	owner := fmt.Sprintf("agent-%p", ag)
+	rt.offerSocial(ag, mgr, owner)
 	if mgr == nil {
 		return
 	}
-	owner := fmt.Sprintf("agent-%p", ag)
 	if ag.Handoff != nil {
 		browser.Register(ag.Tools, mgr, owner, browser.WithHandoff())
 		browser.RegisterHandoff(ag.Tools, mgr, owner, ag.Handoff)
