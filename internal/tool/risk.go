@@ -24,11 +24,16 @@ const (
 	RiskSends
 	// RiskActs: the call does something on the user's own phone: sets an alarm, opens an app with something filled in.
 	RiskActs
+	// RiskSpends: the call sets up work that runs by itself and spends money every day, such as a project or the staff
+	// hired for one. It asks even where only deleting and posting ask.
+	RiskSpends
 )
 
 // Note says what a risk is, for the person being asked.
 func (r Risk) Note() string {
 	switch {
+	case r&RiskSpends != 0:
+		return "This sets up work that runs by itself and spends money every day, within the limit shown, until you pause it."
 	case r&RiskSaves != 0:
 		return "This saves a new agent that stays after this conversation."
 	case r&RiskSends != 0:

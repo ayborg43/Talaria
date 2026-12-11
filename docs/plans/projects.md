@@ -248,7 +248,12 @@ runs exactly as recorded, expires.
   leaves out the board, the files, spending and Needs you. `POST /api/projects/import` (8 MB at most) makes a new
   project from it, **paused**, because its brief and instructions steer the staff; a repeated name gets "(2)", a model
   this machine lacks is chosen again by weight, journal lines older than 90 days are dropped, and a roster that cannot
-  be hired makes nothing. The chat tools do not take templates or exports.
+  be hired makes nothing.
+- **In the chat (2026-12-11):** `project_create` takes `template`; the model fills in the template's brief from what
+  you said, and a call with no brief or a [blank] left is refused before you are asked, with the template's brief and
+  what to ask you. `project_staff` takes `template` to propose that template's staff as they are. Both now ask you
+  first in every permission mode (a new risk, "spends money every day"): before this, the default mode, which asks only
+  before deleting and posting, let the chat make a project and hire staff without asking. Imports are page-only.
 
 ---
 

@@ -46,38 +46,105 @@ func RegisterTools(r *tool.Registry, s *Store, create bool, staffing *Staffing) 
 		Name: "project_create",
 		Description: "Make a project: a piece of work the user keeps apart from the rest (such as one startup), with its own brief, board of cards, folder for files and daily spending limit. " +
 			"Use it only when the user asks for a project. The brief should say what the project is, its goals and what is off-limits, in the user's own terms; it is given to every task that works on the project. " +
-			"spend_per_day is required: ask the user for it if they have not said. You are asked first. The user changes, pauses or removes projects in the app.",
+			"spend_per_day is required: ask the user for it if they have not said. You are asked first. The user changes, pauses or removes projects in the app. " +
+			"When the project is one of these kinds, give template and write the brief by filling in the template's brief: " + templateList() + " " +
+			"Leave the template out and its brief is refused; fill every [square bracket] from what the user said, and ask them for what they have not said rather than guessing.",
 		Schema: json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{
 			"name":{"type":"string","description":"a short name, at most %d characters"},
 			"brief":{"type":"string","description":"what it is, its goals and limits, at most %d characters"},
 			"spend_per_day":{"type":"number","description":"the most its work may cost in a day, in dollars"},
-			"running":{"type":"integer","minimum":1,"maximum":%d,"description":"how many of its tasks may run at once (default 2)"}},
-			"required":["name","spend_per_day"]}`, MaxNameRunes, MaxBriefRunes, MaxRunning)),
-		NeedsApproval: true,
+			"running":{"type":"integer","minimum":1,"maximum":%d,"description":"how many of its tasks may run at once (default 2)"},
+			"template":{"type":"string","enum":["%s"],"description":"the kind of project, when it is one of the templates"}},
+			"required":["name","spend_per_day"]}`, MaxNameRunes, MaxBriefRunes, MaxRunning, strings.Join(TemplateIDs(), `","`))),
+		// Asked first, unless the call is refused anyway (a template's brief missing or not filled in): then the
+		// model is told what to do without the person being asked about a project that would not be made.
+		// A project keeps spending every day once staffed, so it asks even where only deleting and posting do.
+		NeedsApprovalFor: func(raw json.RawMessage) bool { return createWouldRun(raw) },
+		RiskFor: func(raw json.RawMessage) tool.Risk {
+			if createWouldRun(raw) {
+				return tool.RiskSpends
+			}
+			return 0
+		},
+		Egress: tool.Always,
 		Describe: func(raw json.RawMessage) string {
 			var a struct {
-				Name        string
-				SpendPerDay float64 `json:"spend_per_day"`
+				Name, Brief, Template string
+				SpendPerDay           float64 `json:"spend_per_day"`
 			}
 			json.Unmarshal(raw, &a)
-			return fmt.Sprintf("make the project %q, with a limit of $%.2f a day", a.Name, a.SpendPerDay)
+			kind := ""
+			if t, ok := TemplateOf(a.Template); ok {
+				kind = " (" + t.Name + ")"
+			}
+			d := fmt.Sprintf("make the project %q%s, with a limit of $%.2f a day", a.Name, kind, a.SpendPerDay)
+			if b := strings.TrimSpace(a.Brief); b != "" {
+				d += ", and this brief, which every task on it is given:\n" + clip(b, 600)
+			}
+			return d
 		},
 		Run: func(_ context.Context, raw json.RawMessage) (string, error) {
 			var a struct {
-				Name, Brief string
-				SpendPerDay float64 `json:"spend_per_day"`
-				Running     int
+				Name, Brief, Template string
+				SpendPerDay           float64 `json:"spend_per_day"`
+				Running               int
 			}
 			if err := json.Unmarshal(raw, &a); err != nil {
+				return "", err
+			}
+			t, ok := TemplateOf(a.Template)
+			if a.Template != "" && !ok {
+				return "", fmt.Errorf("there is no template called %q: use one of %s, or none", a.Template, strings.Join(TemplateIDs(), ", "))
+			}
+			if err := checkTemplateBrief(t, ok, a.Brief); err != nil {
 				return "", err
 			}
 			p, err := s.Add(Project{Name: a.Name, Brief: a.Brief, SpendPerDay: a.SpendPerDay, Running: a.Running})
 			if err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("made the project %s (%s). The user can open it under Projects to see its board, add cards and change its settings.", p.Name, p.ID), nil
+			out := fmt.Sprintf("made the project %s (%s). The user can open it under Projects to see its board, add cards and change its settings.", p.Name, p.ID)
+			if ok && staffing != nil && staffing.Agents != nil {
+				names := make([]string, len(t.Staff))
+				for i, h := range t.Staff {
+					names[i] = h.Name + " (" + h.Role + ")"
+				}
+				out += fmt.Sprintf(" The %s template's staff are %s: offer to hire them, with project_staff and template %q; nobody is hired until the user agrees.", t.Name, strings.Join(names, ", "), t.ID)
+			}
+			return out, nil
 		},
 	})
+}
+
+// createWouldRun is whether a project_create call passes its template check, so that asking about it means something.
+func createWouldRun(raw json.RawMessage) bool {
+	var a struct{ Brief, Template string }
+	json.Unmarshal(raw, &a)
+	t, ok := TemplateOf(a.Template)
+	return (a.Template == "" || ok) && checkTemplateBrief(t, ok, a.Brief) == nil
+}
+
+// templateList describes the templates for a tool's description.
+func templateList() string {
+	parts := make([]string, len(Templates))
+	for i, t := range Templates {
+		parts[i] = fmt.Sprintf("%s (%s: %s Brief: %q)", t.ID, t.Name, t.About, t.Brief)
+	}
+	return strings.Join(parts, "; ") + "."
+}
+
+// checkTemplateBrief refuses a brief for a project of a template's kind that is missing or still has its blanks.
+func checkTemplateBrief(t Template, ok bool, brief string) error {
+	if !ok {
+		return nil
+	}
+	if strings.TrimSpace(brief) == "" {
+		return fmt.Errorf("write the brief by filling in the %s template's brief, from what the user said; ask them for what they have not said: %s", t.Name, t.Brief)
+	}
+	if b := t.Blanks(brief); len(b) > 0 {
+		return fmt.Errorf("the brief still has %s to fill in: ask the user for it rather than guessing", strings.Join(b, ", "))
+	}
+	return nil
 }
 
 // find is a project by ID or, failing that, by name.
@@ -99,8 +166,9 @@ func find(s *Store, ref string) (Project, error) {
 }
 
 type staffArgs struct {
-	Project string `json:"project"`
-	Staff   []Hire `json:"staff"`
+	Project  string `json:"project"`
+	Staff    []Hire `json:"staff"`
+	Template string `json:"template"`
 }
 
 func registerTeam(r *tool.Registry, s *Store, st *Staffing, create bool) {
@@ -141,7 +209,18 @@ func registerTeam(r *tool.Registry, s *Store, st *Staffing, create bool) {
 		if err != nil {
 			return Project{}, nil, err
 		}
-		staff, err := st.Roster(p, st.Agents.Team(p.ID), a.Staff)
+		team := st.Agents.Team(p.ID)
+		hires := a.Staff
+		if len(hires) == 0 && a.Template != "" {
+			t, ok := TemplateOf(a.Template)
+			if !ok {
+				return p, nil, fmt.Errorf("there is no template called %q: use one of %s", a.Template, strings.Join(TemplateIDs(), ", "))
+			}
+			if hires = t.StaffFor(team); len(hires) == 0 {
+				return p, nil, fmt.Errorf("%s has no room for more staff, or has the %s template's staff already", p.Name, t.Name)
+			}
+		}
+		staff, err := st.Roster(p, team, hires)
 		return p, staff, err
 	}
 	r.Register(tool.Tool{
@@ -149,7 +228,8 @@ func registerTeam(r *tool.Registry, s *Store, st *Staffing, create bool) {
 		Description: fmt.Sprintf("Hire AI staff for one of the user's projects: agents that work on its cards, each with a role. Use it when the user asks to staff a project or employ the people it needs. "+
 			"Propose only the roles the brief needs (fewer is better; at most %d staff per project, counting those it has). "+
 			"weight picks the model: \"routine\" for routine work gets the cheapest model, \"demanding\" for work that needs judgement gets the strongest. "+
-			"The user sees the whole roster and its likely cost a day, and is asked first; they can also make a roster on the project's page, where each person can be edited before hiring.", persona.MaxTeam),
+			"The user sees the whole roster and its likely cost a day, and is asked first; they can also make a roster on the project's page, where each person can be edited before hiring. "+
+			"Instead of staff, give template to hire a template's staff as they are (%s).", persona.MaxTeam, strings.Join(TemplateIDs(), ", ")),
 		Schema: json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{
 			"project":{"type":"string","description":"the project's id or name"},
 			"staff":{"type":"array","minItems":1,"maxItems":%d,"items":{"type":"object","properties":{
@@ -159,9 +239,12 @@ func registerTeam(r *tool.Registry, s *Store, st *Staffing, create bool) {
 				"weight":{"type":"string","enum":["routine","demanding"]},
 				"scopes":{"type":"array","items":{"type":"string","enum":["%s"]},"description":"the tool areas it needs; empty is all"},
 				"read_only":{"type":"boolean","description":"true when it only needs to look things up and report"}},
-				"required":["role","name","instructions","weight"]}}},
-			"required":["project","staff"]}`, persona.MaxTeam, persona.MaxRole, strings.Join(persona.ScopeGroups, `","`))),
+				"required":["role","name","instructions","weight"]}},
+			"template":{"type":"string","enum":["%s"],"description":"hire this template's staff instead of giving staff"}},
+			"required":["project"]}`, persona.MaxTeam, persona.MaxRole, strings.Join(persona.ScopeGroups, `","`), strings.Join(TemplateIDs(), `","`))),
 		NeedsApproval: true,
+		Risk:          tool.RiskSpends, // hired staff work and spend every day, so it asks even where only deleting and posting do
+		Egress:        tool.Always,
 		Describe: func(raw json.RawMessage) string {
 			p, staff, err := roster(raw)
 			if err != nil {

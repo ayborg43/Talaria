@@ -1,6 +1,12 @@
 package project
 
-import "strings"
+import (
+	"regexp"
+	"slices"
+	"strings"
+
+	"talaria/internal/persona"
+)
 
 // Template is a quick start for a kind of project: a brief to fill in and a staff to hire. Nothing in it is saved
 // until the person makes the project and hires the staff, each of which they can change first.
@@ -75,4 +81,38 @@ func TemplateOf(ref string) (Template, bool) {
 		}
 	}
 	return Template{}, false
+}
+
+var blank = regexp.MustCompile(`\[[^\]]+\]`)
+
+// Blanks are the parts of the template's brief still in brief, to be filled in.
+func (t Template) Blanks(brief string) []string {
+	var out []string
+	for _, b := range blank.FindAllString(t.Brief, -1) {
+		if strings.Contains(brief, b) && !slices.Contains(out, b) {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// StaffFor is the template's staff for a project that already has team: those whose names are taken left out, and
+// no more than there is room for.
+func (t Template) StaffFor(team []persona.Agent) []Hire {
+	hires := slices.DeleteFunc(slices.Clone(t.Staff), func(h Hire) bool {
+		return slices.ContainsFunc(team, func(a persona.Agent) bool { return strings.EqualFold(a.Name, h.Name) })
+	})
+	if room := persona.MaxTeam - len(team); len(hires) > room {
+		hires = hires[:max(room, 0)]
+	}
+	return hires
+}
+
+// TemplateIDs are the templates' IDs, for a tool's schema.
+func TemplateIDs() []string {
+	ids := make([]string, len(Templates))
+	for i, t := range Templates {
+		ids[i] = t.ID
+	}
+	return ids
 }

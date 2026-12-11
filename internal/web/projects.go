@@ -338,12 +338,7 @@ func (s *Server) teamPost(w http.ResponseWriter, r *http.Request, p project.Proj
 				return
 			}
 			team := s.Agents.Team(p.ID)
-			hires := slices.DeleteFunc(slices.Clone(t.Staff), func(h project.Hire) bool {
-				return slices.ContainsFunc(team, func(a persona.Agent) bool { return strings.EqualFold(a.Name, h.Name) })
-			})
-			if room := persona.MaxTeam - len(team); len(hires) > room {
-				hires = hires[:max(room, 0)]
-			}
+			hires := t.StaffFor(team)
 			if len(hires) == 0 {
 				fail(w, http.StatusConflict, "the project has no room for more staff, or has them already")
 				return
