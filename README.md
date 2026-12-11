@@ -1418,7 +1418,7 @@ Limits live in the config file; all are optional:
 
 By default the shell and file tools act on the machine Talaria runs on. An **execution environment** moves them
 elsewhere: into a Docker container, or onto a remote host over SSH. The agent itself, its notes, skills, history and
-schedules stay where Talaria runs; only `shell`, `read_file`, `write_file` and `list_dir` go to the environment.
+schedules stay where Talaria runs; only `shell`, `read_file`, `write_file`, `list_dir` and the `git_` tools go to the environment.
 
 ```json
 {
@@ -1748,6 +1748,26 @@ are **Backlog, Ready, Running, Review and Done**.
   can only read the board, so a card's task cannot start more cards; subagents cannot touch it either.
 - Cards belong to the chat they were made in, up to 200 per chat. They are kept in `~/.talaria/sessions.db`. The Android app has the same board
   under Tasks, Board.
+- **A project has its own board**, done by its staff. From your own chat the board tools take `project` (its name or id) to work on that board, so
+  the chat can give a card to a staff member; a staff member's name without it is refused, with a note to give the project.
+
+### Code repositories (git)
+
+An agent can work on a code repository and propose its changes as a pull request, without a shell command for each step:
+
+- `git_clone` clones over https or ssh (an address with a name, password or token in it is refused), or brings a clone already there up to date.
+  `git_status` and `git_diff` show the branch, what is not on main yet, and what changed (`branch: true` shows what a pull request would propose).
+- `git_write` writes a file in the clone (never inside `.git`), and `git_commit` commits everything on a branch of its own: it never commits on the
+  branch the work goes to, and refuses files whose names say they hold secrets (`.env`, keys, `credentials.json`).
+- `git_pr` pushes the branch (never main, never forced) and opens the pull request with `gh`; if the branch already has one, the push adds to it.
+  Without `gh` where the tools run, the branch is pushed and the link that opens the pull request is given. It always asks first, showing the
+  remote, the branch, the base and the files changed, and "always allow" is not offered for it. It must name the branch, so an approval given
+  later never pushes a different one.
+- In a project's folder `git_write` and `git_commit` run without asking, as git can put any of it back and nothing leaves the computer until
+  `git_pr`; elsewhere `git_write` asks as `write_file` does. A file that runs by itself (a dotfile, a CI workflow) asks everywhere.
+- Every git command runs with the repository's hooks and file monitor turned off and never prompts for a password. Sign in once where the tools
+  run: `gh auth login`, then `gh auth setup-git`.
+- These tools are the `git` tool area. The SaaS template's Engineer has it; a staff member hired before needs `git` ticked under its tool areas.
 
 ### Named agents
 
@@ -1761,7 +1781,7 @@ in Review and failed, the last card it finished, its model tokens over the last 
   safety rules and approvals are unchanged, and nothing here lets an agent do what would otherwise ask first.
 - **Looks only** is enforced, not requested: any tool that needs approval is refused for that agent, even if one of your rules would allow it,
   so what is left is reading and searching. The model is told so and says what it would have done.
-- **Tool areas** narrow it further, by kind rather than by risk: tick `mail`, `files`, `web`, `browser`, `shell`, `calendar`, `phone`, `docs`,
+- **Tool areas** narrow it further, by kind rather than by risk: tick `mail`, `files`, `web`, `browser`, `shell`, `git`, `calendar`, `phone`, `docs`,
   `social`, `apps` (connected services) or `finance`, and only those areas are offered to it — tools outside them are refused, and it is told so.
   Nothing ticked means every area. A few tools belong to no area (telling the time, remembering, listing models) and stay. Scopes and looks-only
   combine, and both apply however the agent is reached: its own chat, `@name`, a board card, a job or a delegated task.

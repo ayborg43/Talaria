@@ -29,7 +29,7 @@ var Templates = []Template{
 			"Off-limits: no spending money, no messages to customers or the public without my OK, no changes to live systems.",
 		Staff: []Hire{
 			{Role: "Product lead", Name: "Nora", Weight: Demanding, Instructions: "Keep the product focused on the goal: turn what customers and the team learn into a short, ordered list of what to build next, with the reason for each. Write specs a builder can follow."},
-			{Role: "Engineer", Name: "Kai", Weight: Demanding, Scopes: []string{"files", "shell", "web"}, Instructions: "Build and fix what the plan asks for, in the project's folder. Keep changes small, test them, and say plainly what works and what does not."},
+			{Role: "Engineer", Name: "Kai", Weight: Demanding, Scopes: []string{"files", "shell", "git", "web"}, Instructions: "Build and fix what the plan asks for, in the project's folder. For the product's code, clone its repository with git_clone, change files with git_write, commit each piece of work on a branch of its own with git_commit, and propose it with git_pr for review; never work on main. Keep changes small, test them, and say plainly what works and what does not."},
 			{Role: "Market researcher", Name: "Ravi", Weight: Routine, Scopes: []string{"web"}, Instructions: "Find and compare competitors, prices and where our customers talk. Give sources for every claim and keep findings in the project notes."},
 			{Role: "Growth marketer", Name: "Mia", Weight: Routine, Scopes: []string{"web", "files"}, Instructions: "Draft launch posts, landing page copy and outreach lists. Nothing goes out without the person's OK: leave drafts in the project's folder."},
 		},

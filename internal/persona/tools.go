@@ -25,7 +25,7 @@ func RegisterTools(r *tool.Registry, s *Store, profiles func() []string) {
 	props := `"name":{"type":"string","description":"a short name for the agent, like Researcher"},` +
 		`"description":{"type":"string","description":"one line saying when to choose this agent, like 'looks things up and cites sources'"},` +
 		`"instructions":{"type":"string","description":"what it is for and how it should behave: written to it, in the second person, standing alone"},` +
-		`"scopes":{"type":"array","items":{"type":"string","enum":["web","files","shell","browser","mail","calendar","phone","docs","social","apps","finance"]},"description":"tool areas it may use; leave out for all of them"},` +
+		`"scopes":{"type":"array","items":{"type":"string","enum":["web","files","shell","git","browser","mail","calendar","phone","docs","social","apps","finance"]},"description":"tool areas it may use; leave out for all of them"},` +
 		`"read_only":{"type":"boolean","description":"true if its work is only to look things up and read (the safe choice, and the default); false if it needs to act, such as write files or run commands, still with the user's usual approvals"},` +
 		`"icon":{"type":"string","description":"an emoji or a couple of letters (optional)"}`
 	if len(names) > 0 {

@@ -34,7 +34,7 @@ const (
 // ScopeGroups are the tool areas an agent can be limited to. An agent with no scopes may use them all (subject
 // to ReadOnly); naming some leaves only those areas, plus the tools that belong to no area (telling the time,
 // remembering, listing models), which are always available.
-var ScopeGroups = []string{"web", "files", "shell", "browser", "mail", "calendar", "phone", "docs", "social", "apps", "finance"}
+var ScopeGroups = []string{"web", "files", "shell", "git", "browser", "mail", "calendar", "phone", "docs", "social", "apps", "finance"}
 
 // ToolGroup says which scope area a tool belongs to, or "" for a core tool no scope turns off.
 func ToolGroup(name string) string {
@@ -45,6 +45,8 @@ func ToolGroup(name string) string {
 		return "files"
 	case name == "shell":
 		return "shell"
+	case strings.HasPrefix(name, "git_"):
+		return "git"
 	case strings.HasPrefix(name, "browser_"):
 		return "browser"
 	case strings.HasPrefix(name, "email_"):

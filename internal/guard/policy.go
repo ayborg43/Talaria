@@ -15,7 +15,7 @@ import (
 // outlast the conversation or run with nobody watching: a file written (a
 // startup script, a setting) acts later, and a saved skill, scheduled job, task,
 // goal or watch steers the agent when no one is there to approve what it does.
-var DefaultNoRemember = []string{"shell", "write_file", "skill_save", "cron_add", "task_start", "kanban_add", "kanban_move", "goal_create", "watch_create", "watch_update", "goal_update", "agent_create", "project_create", "project_staff", "x_post", "phone_do"}
+var DefaultNoRemember = []string{"shell", "write_file", "skill_save", "cron_add", "task_start", "kanban_add", "kanban_move", "git_pr", "goal_create", "watch_create", "watch_update", "goal_update", "agent_create", "project_create", "project_staff", "x_post", "phone_do"}
 
 // DefaultSessionRemember lists the tools one approval covers for the rest of
 // the conversation, unless the config says otherwise. These are the tools an
@@ -50,7 +50,8 @@ var knownTools = map[string]bool{
 	"files_make_dashboard": true, "files_make_doc": true, "files_make_page": true, "files_make_slides": true, "files_read": true, "files_view": true,
 	"files_send": true, "pdf_form_fill": true, "pdf_form_inspect": true,
 	"finance_import": true,
-	"geo_lookup":     true, "geo_reverse": true, "geo_route": true, "geo_places": true,
+	"git_clone":      true, "git_status": true, "git_diff": true, "git_write": true, "git_commit": true, "git_pr": true,
+	"geo_lookup": true, "geo_reverse": true, "geo_route": true, "geo_places": true,
 	"goal_create": true, "goal_get": true, "goal_list": true, "goal_update": true,
 	"idea_accept": true, "idea_add": true, "idea_dismiss": true, "idea_edit": true, "idea_list": true,
 	"kanban_add": true, "kanban_list": true, "kanban_move": true, "kanban_remove": true,
