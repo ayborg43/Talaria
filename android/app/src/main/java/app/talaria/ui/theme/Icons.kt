@@ -51,6 +51,7 @@ object Ti {
     val More by lazy { make("more", dots("M12 5.5h.01", "M12 12h.01", "M12 18.5h.01")) }
     val Pause by lazy { make("pause", line("M8.5 5.5v13", "M15.5 5.5v13")) }
     val Play by lazy { make("play", listOf(P("M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.8-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2z"))) }
+    val Briefcase by lazy { make("briefcase", listOf(P("M4.5 8h15A1.5 1.5 0 0 1 21 9.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5v-9A1.5 1.5 0 0 1 4.5 8z"), P("M9 8V6.5A1.5 1.5 0 0 1 10.5 5h3A1.5 1.5 0 0 1 15 6.5V8"), P("M3 13.5h18"))) }
     val Speaker by lazy { make("speaker", listOf(P("M4.5 9.5h3l4.5-3.8v12.6l-4.5-3.8h-3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z"), P("M15.5 9.2a4 4 0 0 1 0 5.6"), P("M18 6.8a7.4 7.4 0 0 1 0 10.4"))) }
     val Stop by lazy { make("stop", listOf(P("M8 6.5h8A1.5 1.5 0 0 1 17.5 8v8a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 16V8A1.5 1.5 0 0 1 8 6.5z", fill = true))) }
     val Record by lazy { make("record", listOf(P("M12 6.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 0 0 0-11z", fill = true))) }

@@ -1077,3 +1077,33 @@ private fun StaffScreen(repo: Repo, project: String, agent: String, onBack: () -
     }
     DayDialogs(pg ?: ProjectPageDto(), a, declining, { declining = null }, changing, { changing = null })
 }
+
+/** The Projects tab of the bottom bar: the list, one project's page, its forms, a card of its board and a run. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun ProjectsHost(repo: Repo, modifier: Modifier) {
+    var run by remember { mutableStateOf<String?>(null) }
+    var card by remember { mutableStateOf<app.talaria.data.CardDto?>(null) }
+    var newCard by remember { mutableStateOf(false) }
+    var project by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var projectForm by remember { mutableStateOf<app.talaria.data.ProjectDto?>(null) }
+    var newProject by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = run != null) { run = null }
+    androidx.activity.compose.BackHandler(enabled = run == null && (card != null || newCard)) { card = null; newCard = false }
+    androidx.activity.compose.BackHandler(enabled = run == null && card == null && !newCard && (projectForm != null || newProject)) { projectForm = null; newProject = false }
+    androidx.activity.compose.BackHandler(enabled = run == null && card == null && !newCard && projectForm == null && !newProject && project != null) { project = null }
+    when {
+        run != null -> RunDetailScreen(repo, run!!, onBack = { run = null }, modifier = modifier)
+        card != null || newCard -> CardFormScreen(repo, card, onDone = { card = null; newCard = false }, onWatch = { run = it }, modifier = modifier, project = project.orEmpty())
+        projectForm != null || newProject -> ProjectFormScreen(repo, projectForm, onDone = { made -> if (newProject && made != null) project = made; projectForm = null; newProject = false }, modifier = modifier)
+        project != null -> ProjectScreen(repo, project!!, onBack = { project = null }, onEdit = { projectForm = it }, onWatch = { run = it },
+            onOpenCard = { card = it }, onNewCard = { newCard = true }, modifier = modifier)
+        else -> Column(modifier.fillMaxSize()) {
+            androidx.compose.material3.TopAppBar(
+                title = { Text("Projects", style = MaterialTheme.typography.headlineSmall) },
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            )
+            ProjectsTab(repo, onOpen = { project = it }, onNew = { newProject = true })
+        }
+    }
+}

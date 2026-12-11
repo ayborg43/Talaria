@@ -81,7 +81,8 @@ private fun parse(src: String): List<Block> {
             l.trimStart().startsWith("|") && i + 1 < lines.size && lines[i + 1].trim().matches(Regex("""\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?""")) -> {
                 flush()
                 val rows = mutableListOf<List<String>>()
-                fun cells(s: String) = s.trim().trim('|').split('|').map { it.trim() }
+                // A <br> in a cell is a line break in it (the only tag taken from the text).
+                fun cells(s: String) = s.trim().trim('|').split('|').map { it.trim().replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n") }
                 rows += cells(l); i += 2
                 while (i < lines.size && lines[i].trimStart().startsWith("|")) { rows += cells(lines[i]); i++ }
                 i--

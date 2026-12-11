@@ -75,6 +75,7 @@ private enum class Tab(val label: String, val icon: androidx.compose.ui.graphics
     Today("Today", Ti.Calendar),
     Make("Make", Ti.Sparkles),
     Tasks("Tasks", Ti.Agents),
+    Projects("Projects", Ti.Briefcase),
     Settings("Settings", Ti.Sliders),
 }
 
@@ -171,6 +172,7 @@ fun Root(
             Tab.Today -> TodayScreen(repo, mod, onAsk = { draft = it; tab = 0 }, onChat = { tab = 0 }, onAllFiles = { allFiles = true }, onDigest = { extra = "digest" })
             Tab.Make -> MakeScreen(repo, mod, onStart = { draft = it; tab = 0 }, onAllFiles = { allFiles = true })
             Tab.Tasks -> TasksHost(repo, mod, tasksTab, { tasksTab = it }, onOpenBrowser = { browser = true }, onChat = { tab = 0 }, onImportAgent = { importSeed = ""; extra = "import" })
+            Tab.Projects -> app.talaria.ui.screens.ProjectsHost(repo, mod)
             Tab.Settings -> SettingsScreen(activity, repo, voice, mod, onAskNotifications = onAskNotifications, onOpenScreen = { extra = it })
         }
         }
@@ -179,6 +181,13 @@ fun Root(
     val phase by voice.phase.collectAsState()
     val snackbar = remember { androidx.compose.material3.SnackbarHostState() }
     LaunchedEffect(Unit) { repo.toasts.collect { snackbar.showSnackbar(it) } }
+    // A newer app on the server is offered once a start: the update installs over this one, keeping its sign-in.
+    val updateCtx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) {
+        val v = app.talaria.ui.screens.newerApp(repo) ?: return@LaunchedEffect
+        val r = snackbar.showSnackbar("Talaria ${v.version_name} is ready on your server", actionLabel = "Update", withDismissAction = true, duration = androidx.compose.material3.SnackbarDuration.Long)
+        if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) app.talaria.ui.screens.installApp(updateCtx, repo, v)
+    }
     androidx.compose.runtime.CompositionLocalProvider(app.talaria.ui.LocalOpenFile provides { f -> viewing = f }) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (wide) {

@@ -297,6 +297,7 @@ func (s *Server) origin() string {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /talaria.apk", s.androidApp)
+	mux.HandleFunc("GET /api/app", s.androidVersion)
 	mux.Handle("GET /", s.static())
 
 	mux.HandleFunc("POST /api/login", s.login)
@@ -515,6 +516,26 @@ func (s *Server) androidApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Write(b)
+}
+
+// androidVersion says which version of the Android app this binary hands out, so an installed app can offer the update.
+// Like the app itself it needs no session, and it says nothing but the version.
+func (s *Server) androidVersion(w http.ResponseWriter, r *http.Request) {
+	b, err := staticFS.ReadFile("static/talaria.apk.json")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	var v struct {
+		Code int    `json:"version_code"`
+		Name string `json:"version_name"`
+	}
+	if json.Unmarshal(b, &v) != nil || v.Code <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	writeJSON(w, http.StatusOK, map[string]any{"version_code": v.Code, "version_name": v.Name, "url": "/talaria.apk"})
 }
 
 // ---- helpers ----

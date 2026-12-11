@@ -247,6 +247,14 @@ private fun SettingsHome(activity: AppCompatActivity, repo: Repo, modifier: Modi
                     Column(Modifier.padding(16.dp)) {
                         Text("Talaria for Android ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall)
                         Text("A client for your own Talaria server. Your chats, memory and files stay on that server.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val newer by androidx.compose.runtime.produceState<app.talaria.data.AppVersionDto?>(null) { value = newerApp(repo) }
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        newer?.let { v ->
+                            Gap(10.dp)
+                            Text("Version ${v.version_name} is on your server.", style = MaterialTheme.typography.bodyMedium)
+                            Gap(6.dp)
+                            androidx.compose.material3.Button(onClick = { installApp(ctx, repo, v) }, shape = MaterialTheme.shapes.medium) { Text("Update the app") }
+                        }
                     }
                 }
                 Gap(32.dp)
@@ -589,4 +597,13 @@ private fun BriefRow(repo: Repo) {
             dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
         )
     }
+}
+
+/** The app the server holds, when it is newer than this one; null otherwise (or when the server cannot say). */
+suspend fun newerApp(repo: app.talaria.data.Repo): app.talaria.data.AppVersionDto? =
+    runCatching { repo.api.getJson<app.talaria.data.AppVersionDto>("/api/app") }.getOrNull()?.takeIf { it.version_code > BuildConfig.VERSION_CODE }
+
+/** Opens the server's app download in the browser, which installs it over this one. */
+fun installApp(ctx: android.content.Context, repo: app.talaria.data.Repo, v: app.talaria.data.AppVersionDto) {
+    runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(repo.api.base + v.url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }

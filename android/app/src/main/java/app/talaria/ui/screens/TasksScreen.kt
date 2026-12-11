@@ -81,7 +81,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-private val tabs = listOf("Active", "Board", "Up next", "History", "Projects")
+private val tabs = listOf("Active", "Board", "Up next", "History") // projects have their own place in the bottom bar
 
 @androidx.compose.material3.ExperimentalMaterial3Api
 @Composable
@@ -91,26 +91,16 @@ fun TasksHost(repo: Repo, modifier: Modifier, tab: Int, onTab: (Int) -> Unit, on
     var creating by remember { mutableStateOf(false) }
     var card by remember { mutableStateOf<CardDto?>(null) }
     var newCard by remember { mutableStateOf(false) }
-    // An open project, the project whose form is open ("" for a new one), and the board a card belongs to.
-    var project by remember { mutableStateOf<String?>(null) }
-    var projectForm by remember { mutableStateOf<app.talaria.data.ProjectDto?>(null) }
-    var newProject by remember { mutableStateOf(false) }
     BackHandler(enabled = run != null) { run = null }
-    BackHandler(enabled = run == null && card == null && !newCard && (projectForm != null || newProject)) { projectForm = null; newProject = false }
-    BackHandler(enabled = run == null && card == null && !newCard && projectForm == null && !newProject && project != null) { project = null }
     BackHandler(enabled = agent != null || creating) { agent = null; creating = false }
     BackHandler(enabled = run == null && (card != null || newCard)) { card = null; newCard = false }
 
     when {
         run != null -> RunDetailScreen(repo, run!!, onBack = { run = null }, modifier = modifier)
-        card != null || newCard -> CardFormScreen(repo, card, onDone = { card = null; newCard = false }, onWatch = { run = it }, modifier = modifier, project = project.orEmpty())
-        projectForm != null || newProject -> ProjectFormScreen(repo, projectForm, onDone = { made -> if (newProject && made != null) project = made; projectForm = null; newProject = false }, modifier = modifier)
-        project != null -> ProjectScreen(repo, project!!, onBack = { project = null }, onEdit = { projectForm = it }, onWatch = { run = it },
-            onOpenCard = { card = it }, onNewCard = { newCard = true }, modifier = modifier)
+        card != null || newCard -> CardFormScreen(repo, card, onDone = { card = null; newCard = false }, onWatch = { run = it }, modifier = modifier)
         agent != null || creating -> AgentFormScreen(repo, agent, onDone = { agent = null; creating = false }, modifier = modifier)
         else -> TasksScreen(repo, modifier, tab, onTab, onRun = { run = it }, onEditAgent = { agent = it }, onNewAgent = { creating = true }, onOpenBrowser = onOpenBrowser, onChat = onChat,
-            onOpenCard = { card = it }, onNewCard = { newCard = true }, onImportAgent = onImportAgent,
-            onOpenProject = { project = it }, onNewProject = { newProject = true })
+            onOpenCard = { card = it }, onNewCard = { newCard = true }, onImportAgent = onImportAgent)
     }
 }
 
@@ -119,7 +109,6 @@ fun TasksHost(repo: Repo, modifier: Modifier, tab: Int, onTab: (Int) -> Unit, on
 private fun TasksScreen(
     repo: Repo, modifier: Modifier, tab: Int, onTab: (Int) -> Unit, onRun: (String) -> Unit, onEditAgent: (PersonaDto) -> Unit,
     onNewAgent: () -> Unit, onOpenBrowser: () -> Unit, onChat: () -> Unit, onOpenCard: (CardDto) -> Unit, onNewCard: () -> Unit, onImportAgent: () -> Unit,
-    onOpenProject: (String) -> Unit, onNewProject: () -> Unit,
 ) {
     val workers by repo.workers.collectAsState()
     Column(modifier.fillMaxSize()) {
@@ -141,8 +130,7 @@ private fun TasksScreen(
             0 -> ActiveTab(repo, onRun)
             1 -> BoardTab(repo, onWatch = onRun, onOpenCard = onOpenCard, onNewCard = onNewCard)
             2 -> UpNextTab(repo, onEditAgent, onNewAgent, onOpenBrowser, onChat, onImportAgent)
-            3 -> HistoryTab(repo, onRun)
-            else -> ProjectsTab(repo, onOpen = onOpenProject, onNew = onNewProject)
+            else -> HistoryTab(repo, onRun)
         }
     }
 }

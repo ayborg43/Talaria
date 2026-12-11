@@ -363,3 +363,6 @@ data class RetentionDto(
     val would_archive: Int = 0, val would_delete: Int = 0, val last_at: String = "",
     val last_archived: Int = 0, val last_deleted: Int = 0, val last_pruned: Int = 0, val can_prune_history: Boolean = false,
 )
+
+/** The Android app the server hands out (GET /api/app): newer than this one when its code is higher. */
+@Serializable data class AppVersionDto(val version_code: Int = 0, val version_name: String = "", val url: String = "/talaria.apk")
