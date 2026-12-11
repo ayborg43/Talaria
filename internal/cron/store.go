@@ -64,7 +64,7 @@ type Job struct {
 	Agent string `json:"agent,omitempty"`
 	// Card is the kanban card (see package kanban) this task works on; the card follows the task.
 	Card string `json:"card,omitempty"`
-	// Session is a project staff member's plan or report session ("plan", "report"; see package project): its prompt
+	// Session is a project staff member's plan, report, approved-action or chat session ("plan", "report", "action", "chat"; see package project): its prompt
 	// is written when it runs, from the project as it stands then. "action" carries out one call the person allowed
 	// (Action, by ID), as it was kept, without asking a model.
 	Session string `json:"session,omitempty"`
@@ -285,7 +285,7 @@ func checkAddNow(j Job, now time.Time) (Job, error) {
 		return Job{}, errors.New("job has no delivery chat")
 	case !plainName(j.Profile) || !plainName(j.Environment) || !plainName(j.Gateway) || !plainName(j.Routine) || !plainName(j.Parent):
 		return Job{}, errors.New("gateway, profile, environment and routine must be short plain names")
-	case j.Session != "" && j.Session != "plan" && j.Session != "report" && j.Session != "action":
+	case j.Session != "" && j.Session != "plan" && j.Session != "report" && j.Session != "action" && j.Session != "chat":
 		return Job{}, fmt.Errorf("unknown session %q", j.Session)
 	case j.TimeoutSec < 0:
 		return Job{}, errors.New("timeout must not be negative")

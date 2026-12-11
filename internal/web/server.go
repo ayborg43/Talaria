@@ -353,6 +353,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/projects/{id}", s.authed(s.projectGet))
 	mux.HandleFunc("POST /api/projects", s.authed(s.projectsPost))
 	mux.HandleFunc("GET /api/projects/{id}/export", s.authed(s.projectExport))
+	mux.HandleFunc("GET /api/projects/{id}/chat", s.authed(s.projectChat))
 	mux.HandleFunc("POST /api/projects/import", s.authed(s.projectImport))
 	mux.HandleFunc("GET /api/runs", s.authed(s.runsGet))
 	mux.HandleFunc("GET /api/runs/{id}", s.authed(s.runGet))

@@ -3010,8 +3010,107 @@ function projectPage() {
   const feed = h('div', { class: 'card' }, h('h2', null, 'What its work reported'));
   if (!(pg.feed || []).length) feed.append(h('div', { class: 'empty', text: 'Nothing yet. When a card’s task finishes, what it reported shows here and on the card.' }));
   else feed.append(h('div', { class: 'rows' }, pg.feed.map((e) => h('div', { class: 'feed-row' }, h('span', { class: 'when', text: fmtWhen(new Date(e.at)) }), h('div', { class: 'run-result' }, markdown(boardLine(e.text, 600)))))));
-  return [h('div', { class: 'btn-row' }, back), head, ...needsYouCards(pg), ...todayCards(pg), teamCard(pg), ...(PROJ.proposal && PROJ.proposal.project === p.id ? [proposalCard(pg)] : []), ...boardPage(), notesCard(pg, '', pg.notes, pg.max_notes, 'Project notes', 'What the whole team is given at the start of every session. They add to it with note_project; you can change it.'), journalCard(pg), feed, about];
+  return [h('div', { class: 'btn-row' }, back), head, chatCard(pg), ...needsYouCards(pg), ...todayCards(pg), teamCard(pg), ...(PROJ.proposal && PROJ.proposal.project === p.id ? [proposalCard(pg)] : []), ...boardPage(), notesCard(pg, '', pg.notes, pg.max_notes, 'Project notes', 'What the whole team is given at the start of every session. They add to it with note_project; you can change it.'), journalCard(pg), feed, about];
 }
+// ---------- a project's chat ----------
+// The project's journal as a conversation: its staff's plans, results and reports as they happen, with what you write
+// to one of them or to everyone, and their answers. The card is built once per project and kept, so a refresh of the
+// page does not lose what is being typed or where the log is scrolled to.
+const CHAT = { project: '', el: null, log: null, last: 0, staff: [], pending: [], status: '', work: true, to: '', timer: 0, busy: false, entries: [] };
+function chatCard(pg) {
+  const p = pg.project;
+  if (CHAT.project === p.id && CHAT.el) { chatComposer(); return CHAT.el; }
+  clearTimeout(CHAT.timer);
+  Object.assign(CHAT, { project: p.id, last: 0, entries: [], staff: [], pending: [], status: p.status, to: '' });
+  CHAT.log = h('div', { class: 'chat-log', role: 'log', 'aria-live': 'polite' });
+  CHAT.wait = h('div', { class: 'chat-wait muted' });
+  CHAT.compose = h('div', { class: 'chat-compose' });
+  const work = h('input', { type: 'checkbox' }); work.checked = CHAT.work;
+  work.addEventListener('change', () => { CHAT.work = work.checked; chatDraw(true); });
+  CHAT.el = h('div', { class: 'card proj-head proj-chat' },
+    h('div', { class: 'chat-top' }, h('h2', null, 'Chat', h('small', { text: 'with the team, and what they are doing' })), h('label', { class: 'check small' }, work, ' Work updates')),
+    CHAT.log, CHAT.wait, CHAT.compose);
+  chatComposer();
+  chatPoll(true);
+  return CHAT.el;
+}
+function chatComposer() {
+  const live = CHAT.staff.filter((a) => !a.paused);
+  if (!CHAT.staff.length) { CHAT.compose.replaceChildren(h('div', { class: 'field-note', text: 'Hire staff to chat with them: their updates show here as they work.' })); return; }
+  if (CHAT.compose.querySelector('textarea')) { // keep what is being typed; only the choice of who may change
+    const sel = CHAT.compose.querySelector('select');
+    const want = [''].concat(live.map((a) => a.id)).join(',');
+    if (sel && sel.dataset.ids === want) return;
+  }
+  const to = h('select', { class: 'rule-select', 'aria-label': 'To' }, h('option', { value: '', text: 'Everyone' }), live.map((a) => h('option', { value: a.id, text: a.name + (a.role ? ' · ' + a.role : '') })));
+  to.dataset.ids = [''].concat(live.map((a) => a.id)).join(',');
+  to.value = live.some((a) => a.id === CHAT.to) ? CHAT.to : '';
+  to.addEventListener('change', () => { CHAT.to = to.value; });
+  const old = CHAT.compose.querySelector('textarea');
+  const box = h('textarea', { rows: '2', maxlength: '2000', placeholder: 'Ask how it is going, or what to do next… (@name writes to one of them)', 'aria-label': 'Message' });
+  if (old) box.value = old.value;
+  const send = h('button', { class: 'btn primary', type: 'button', text: 'Send' });
+  const go = async () => {
+    let text = box.value.trim(), agent = to.value;
+    const m = text.match(/^@(\S+)\s+([\s\S]+)$/); // "@Kai how is it going?" writes to Kai
+    if (m) { const a = live.find((x) => x.name.toLowerCase() === m[1].toLowerCase()); if (a) { agent = a.id; text = m[2].trim(); } }
+    if (!text || CHAT.busy) { box.focus(); return; }
+    CHAT.busy = true; send.disabled = true;
+    try {
+      const d = await api('/api/projects', { method: 'POST', body: { action: 'chat', id: CHAT.project, agent, text } });
+      box.value = ''; chatTake(d);
+    } catch (e) { failed(e); }
+    CHAT.busy = false; send.disabled = false; box.focus();
+  };
+  send.addEventListener('click', go);
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); go(); } });
+  CHAT.compose.replaceChildren(h('div', { class: 'chat-to' }, h('span', { class: 'muted', text: 'To' }), to), h('div', { class: 'send-box' }, box, send));
+}
+function chatTake(d) {
+  if (!d) return;
+  CHAT.staff = d.staff || []; CHAT.pending = d.pending || []; CHAT.status = d.status || CHAT.status;
+  const fresh = (d.entries || []).filter((e) => e.id > CHAT.last);
+  if (fresh.length) { CHAT.entries = CHAT.entries.concat(fresh).slice(-200); CHAT.last = fresh[fresh.length - 1].id; }
+  chatComposer();
+  chatDraw(fresh.length > 0);
+}
+function chatDraw(changed) {
+  const atEnd = CHAT.log.scrollHeight - CHAT.log.scrollTop - CHAT.log.clientHeight < 60;
+  if (changed) {
+    const shown = CHAT.entries.filter((e) => CHAT.work || e.kind === 'chat' || e.kind === 'answer');
+    const rows = [];
+    let day = '';
+    for (const e of shown) {
+      if (e.day !== day) { day = e.day; rows.push(h('div', { class: 'chat-day', text: new Date(e.day + 'T12:00').toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }) })); }
+      const when = fmtTime(new Date(e.at));
+      if (e.kind === 'chat') rows.push(h('div', { class: 'chat-msg me' }, h('div', { class: 'chat-who', text: (e.who || 'You') + ' · ' + when }), h('div', { class: 'chat-text', text: e.text })));
+      else if (e.kind === 'answer') rows.push(h('div', { class: 'chat-msg them' }, h('div', { class: 'chat-who', text: e.who + ' · ' + when }), h('div', { class: 'chat-text' }, markdown(e.text))));
+      else rows.push(h('div', { class: 'chat-note' }, h('span', { class: 'when', text: when + ' · ' + (e.who || 'you') + ' · ' + (ENTRY_KIND[e.kind] || e.kind) }),
+        h('div', { class: 'journal-text', text: e.text.length > 400 ? e.text.slice(0, 399) + '…' : e.text })));
+    }
+    if (!rows.length) rows.push(h('div', { class: 'empty', text: CHAT.work ? 'Nothing yet. Write to one of the staff or to everyone. Their plans, results and reports show here as they happen.' : 'No messages yet.' }));
+    CHAT.log.replaceChildren(...rows);
+    if (atEnd || CHAT.first !== CHAT.project) { CHAT.log.scrollTop = CHAT.log.scrollHeight; CHAT.first = CHAT.project; }
+  }
+  const names = (l) => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1];
+  const answering = CHAT.pending.filter((x) => x.state === 'answering').map((x) => x.name), queued = CHAT.pending.filter((x) => x.state !== 'answering').map((x) => x.name);
+  const parts = [];
+  if (answering.length) parts.push(names(answering) + (answering.length > 1 ? ' are' : ' is') + ' answering…');
+  if (queued.length) parts.push(CHAT.status === 'active' ? names(queued) + ' will answer when there is room.' : names(queued) + ' will answer once the project is active again (it is ' + CHAT.status + ').');
+  CHAT.wait.textContent = parts.join(' ');
+}
+async function chatPoll(now) {
+  clearTimeout(CHAT.timer);
+  const project = CHAT.project;
+  const visible = S.tab === 'projects' && projId() === project && !staffId() && CHAT.el && CHAT.el.isConnected;
+  if ((now || visible) && !document.hidden) {
+    try { const d = await api('/api/projects/' + encodeURIComponent(project) + '/chat?after=' + CHAT.last); if (CHAT.project === project) chatTake(d); }
+    catch (e) { if (e instanceof AuthError) return; }
+  }
+  if (CHAT.project === project) CHAT.timer = setTimeout(() => chatPoll(false), CHAT.pending.length ? 3000 : 12000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && CHAT.project) chatPoll(false); });
+
 // Keep an open project's figures fresh while its cards work.
 setInterval(() => {
   if (S.tab !== 'projects' || !S.sub || document.hidden) return;
@@ -3182,7 +3281,7 @@ function openStaffForm(pg, a) {
 // Today: each staff member's plan (approve or decline it), and a word to one of them or to everyone. Their questions
 // wait with a reply box; the journal keeps what happened, day by day.
 const PLAN_STATE = { drafting: 'Planning its day…', waiting: 'Plan waiting for you', approved: 'Plan approved', declined: 'Plan declined', idle: 'Nothing planned today' };
-const ENTRY_KIND = { plan: 'Plan', approved: 'Approved', declined: 'Declined', result: 'Card', report: 'Report', instruction: 'Instruction', question: 'Question', reply: 'Your answer', handoff: 'Handed on', action: 'Needs you' };
+const ENTRY_KIND = { plan: 'Plan', approved: 'Approved', declined: 'Declined', result: 'Card', report: 'Report', instruction: 'Instruction', question: 'Question', reply: 'Your answer', handoff: 'Handed on', action: 'Needs you', chat: 'Chat', answer: 'Answer' };
 function sendBox(label, placeholder, send) {
   const box = h('textarea', { rows: '2', maxlength: '2000', placeholder, 'aria-label': label });
   const btn = h('button', { class: 'btn small', type: 'button', text: 'Send' });

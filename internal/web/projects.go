@@ -593,6 +593,22 @@ func (s *Server) teamPost(w http.ResponseWriter, r *http.Request, p project.Proj
 		}
 		s.Projects.Log(p.ID, act.Agent, "you", project.EntryAction, text)
 		s.Projects.Instruct(p.ID, []string{act.Agent}, false, tell)
+	case "chat":
+		to := strings.TrimSpace(in.Agent)
+		if to != "" {
+			if _, ok := member(); !ok {
+				return
+			}
+		}
+		if _, err := s.Projects.Post(p, s.Agents.Team(p.ID), to, in.Text); err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if s.ProjectsKick != nil {
+			s.ProjectsKick() // the staff asked start answering as soon as there is room
+		}
+		writeJSON(w, http.StatusOK, s.chatState(p, 0))
+		return
 	case "set_lead":
 		lead := ""
 		if strings.TrimSpace(in.Agent) != "" {
@@ -671,7 +687,7 @@ func (s *Server) projectsPost(w http.ResponseWriter, r *http.Request) {
 	var p project.Project
 	switch in.Action {
 	case "propose_staff", "estimate_staff", "hire", "update_staff", "pause_staff", "let_go", "approve_plan", "decline_plan", "instruct", "reply",
-		"set_notes", "plan_card", "plan_card_remove", "plan_card_move", "wish", "drop_wish", "allow_action", "refuse_action", "set_lead":
+		"set_notes", "plan_card", "plan_card_remove", "plan_card_move", "wish", "drop_wish", "allow_action", "refuse_action", "set_lead", "chat":
 		p, err := s.Projects.Get(in.ID)
 		if err != nil {
 			fail(w, http.StatusNotFound, err.Error())
@@ -805,4 +821,73 @@ func (s *Server) projectImport(w http.ResponseWriter, r *http.Request) {
 	}
 	st["project"], st["notes"] = p.ID, notes
 	writeJSON(w, http.StatusOK, st)
+}
+
+// chatAnswerWindow is how long a staff member is shown as answering a message before it is taken to have been lost
+// (a restart, say).
+const chatAnswerWindow = 30 * time.Minute
+
+// chatState is a project's chat: its journal, oldest first, after the entry after, scrubbed as the page's journal is;
+// its staff; and who is still to answer, waiting for room or answering now.
+func (s *Server) chatState(p project.Project, after int64) map[string]any {
+	entries, err := s.Projects.Chat(p.ID, after)
+	if err != nil || entries == nil {
+		entries = []project.JournalEntry{}
+	}
+	if s.Scrub != nil {
+		for i := range entries {
+			entries[i].Text = s.Scrub(entries[i].Text)
+		}
+	}
+	type staffView struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Role   string `json:"role"`
+		Paused bool   `json:"paused"`
+	}
+	type pending struct {
+		Name  string `json:"name"`
+		State string `json:"state"` // "waiting" for room, or "answering"
+	}
+	staff, owe := []staffView{}, []pending{}
+	var team []persona.Agent
+	if s.Agents != nil {
+		team = s.Agents.Team(p.ID)
+	}
+	waits, _ := s.Projects.ChatWaits(p.ID)
+	recent, _ := s.Projects.Journal(p.ID, "", 1) // newest first
+	for _, a := range team {
+		staff = append(staff, staffView{ID: a.ID, Name: a.Name, Role: a.Role, Paused: a.Paused})
+		if slices.ContainsFunc(waits, func(w project.ChatWait) bool { return w.Agent == a.ID }) {
+			owe = append(owe, pending{Name: a.Name, State: "waiting"})
+			continue
+		}
+		for _, e := range recent { // asked more recently than it answered, and not long ago: it is answering
+			if e.Kind == project.EntryAnswer && e.Agent == a.ID {
+				break
+			}
+			if e.Kind == project.EntryChat && (e.Agent == "" || e.Agent == a.ID) {
+				if time.Since(e.At) < chatAnswerWindow && !a.Paused {
+					owe = append(owe, pending{Name: a.Name, State: "answering"})
+				}
+				break
+			}
+		}
+	}
+	return map[string]any{"entries": entries, "staff": staff, "pending": owe, "status": p.Status}
+}
+
+// projectChat is a project's chat, from the entry after on (?after=ID), for the page to poll.
+func (s *Server) projectChat(w http.ResponseWriter, r *http.Request) {
+	if !s.projectsOn() {
+		fail(w, http.StatusNotFound, "projects are not set up here")
+		return
+	}
+	p, err := s.Projects.Get(r.PathValue("id"))
+	if err != nil {
+		fail(w, http.StatusNotFound, err.Error())
+		return
+	}
+	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	writeJSON(w, http.StatusOK, s.chatState(p, after))
 }

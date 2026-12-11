@@ -217,6 +217,15 @@ data class ProjectDayDto(
 /** A line of a project's journal: a plan, an approval, what a card came to, a report, an instruction, a question or an answer. */
 @Serializable data class JournalDto(val id: Long = 0, val agent: String = "", val who: String = "", val day: String = "", val at: String = "", val kind: String = "", val text: String = "", val done: Boolean = false)
 
+/** A project's chat: its journal oldest first, its staff, and who is still to answer ("waiting" for room, or "answering"). */
+@Serializable
+data class ProjectChatDto(
+    val entries: List<JournalDto> = emptyList(), val staff: List<ChatStaffDto> = emptyList(),
+    val pending: List<ChatPendingDto> = emptyList(), val status: String = "",
+)
+@Serializable data class ChatStaffDto(val id: String = "", val name: String = "", val role: String = "", val paused: Boolean = false)
+@Serializable data class ChatPendingDto(val name: String = "", val state: String = "")
+
 @Serializable
 data class ProjectsDto(
     val available: Boolean = false, val projects: List<ProjectDto> = emptyList(), val project: String = "",

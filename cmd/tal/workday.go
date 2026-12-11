@@ -52,6 +52,7 @@ func (w *workday) tick(ctl cron.Control, now time.Time) {
 		return
 	}
 	w.actions(ctl, list, now)
+	w.chats(ctl, list)
 	for _, p := range list {
 		if p.Status != project.Active || (w.open != nil && !w.open(p)) {
 			continue
@@ -247,6 +248,42 @@ func (w *workday) actions(ctl cron.Control, list []project.Project, now time.Tim
 			w.projects.Settle(act.Project, act.ID, project.ActionRunning, project.ActionAllowed, "")
 			if w.logf != nil {
 				w.logf("project %s: an approved request could not start: %v", p.ID, err)
+			}
+		}
+	}
+}
+
+// chats starts the answers owed in projects' chats, each as soon as its project has room, whatever the hour: the person
+// is waiting for it. A project that is paused or past its budget keeps them owed until it opens again; one owed by a
+// staff member who has gone or been paused is let go.
+func (w *workday) chats(ctl cron.Control, list []project.Project) {
+	waits, err := w.projects.ChatWaits("")
+	if err != nil || len(waits) == 0 {
+		return
+	}
+	byID := map[string]project.Project{}
+	for _, p := range list {
+		byID[p.ID] = p
+	}
+	for _, cw := range waits {
+		p, ok := byID[cw.Project]
+		a, found := w.agents.Get(cw.Agent)
+		if !ok || p.Status == project.Archived || !found || a.Paused || a.Project != p.ID {
+			w.projects.TakeChatWait(cw.Project, cw.Agent)
+			continue
+		}
+		if p.Status != project.Active || (w.open != nil && !w.open(p)) || busy(ctl, p) {
+			continue
+		}
+		if took, _ := w.projects.TakeChatWait(p.ID, a.ID); !took {
+			continue
+		}
+		job := cron.Job{Name: a.Name + ": answer in the chat", Prompt: "(written when it runs)", Gateway: project.Gateway, ChatID: p.ChatID, Agent: a.Name,
+			Session: project.SessionChat, TimeoutSec: 5 * 60}
+		if _, err := cron.StartTask(w.jobs, ctl, job); err != nil {
+			w.projects.OweChat(p.ID, a.ID) // tried again at the next look
+			if w.logf != nil {
+				w.logf("project %s: %s could not start answering: %v", p.ID, a.Name, err)
 			}
 		}
 	}

@@ -177,6 +177,8 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 		prompt, written = work.PlanPrompt()
 	case project.SessionReport:
 		prompt, written = work.ReportPrompt()
+	case project.SessionChat:
+		prompt, written = work.ChatPrompt()
 	case project.SessionAction: // no model is asked: the allowed call is run as it was kept
 	default:
 		prompt, note, final, err = r.prepare(j)
@@ -187,7 +189,9 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 	if final != "" { // there is nothing to run: this is the whole result
 		return final, nil
 	}
-	if work != nil && j.Session != project.SessionAction {
+	if work != nil && j.Session == project.SessionChat { // the person's instructions are left for its next work session
+		written = strings.TrimSpace(work.Written() + "\n\n" + written)
+	} else if work != nil && j.Session != project.SessionAction {
 		orders, earlier, err := work.Briefing()
 		if err != nil {
 			return "", err
@@ -311,6 +315,18 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 		}
 	}
 	reply, err := r.runRecorded(ctx, a, j, prompt)
+	if work != nil && j.Session == project.SessionChat { // the answer is posted in the project's chat
+		what := strings.TrimSpace(reply)
+		if err != nil {
+			what = "I could not answer just now: " + err.Error()
+		}
+		if what != "" {
+			r.rt.Projects().Log(proj.ID, named.ID, named.Name, project.EntryAnswer, what)
+			if r.notify != nil {
+				r.notify(proj.Name+": "+named.Name+" answered", what, "/#projects/"+proj.ID)
+			}
+		}
+	}
 	if work != nil && j.Card != "" { // the journal keeps what each card came to, day by day
 		what := reply
 		if err != nil {

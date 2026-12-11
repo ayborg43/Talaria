@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -368,14 +369,15 @@ fun ProjectScreen(
             }
             error?.let { Gap(8.dp); ErrorNote(it) }
         }
-        PrimaryTabRow(selectedTabIndex = view, containerColor = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 8.dp)) {
-            listOf("Today", "Board", "Team", "Journal", "Brief").forEachIndexed { i, t -> Tab(selected = view == i, onClick = { view = i }, text = { Text(t, style = MaterialTheme.typography.labelLarge) }) }
+        androidx.compose.material3.PrimaryScrollableTabRow(selectedTabIndex = view, containerColor = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onSurface, edgePadding = 8.dp, modifier = Modifier.padding(top = 8.dp)) {
+            listOf("Chat", "Today", "Board", "Team", "Journal", "Brief").forEachIndexed { i, t -> Tab(selected = view == i, onClick = { view = i }, text = { Text(t, style = MaterialTheme.typography.labelLarge) }) }
         }
         when (view) {
-            0 -> page.value?.let { TodayTab(repo, it, onChanged = { page.refresh() }, onWatch = onWatch, onOpenStaff = { a -> staff = a }) }
-            1 -> BoardTab(repo, onWatch = onWatch, onOpenCard = onOpenCard, onNewCard = onNewCard, project = id)
-            2 -> page.value?.let { TeamTab(repo, it, onChanged = { page.refresh() }) }
-            3 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+            0 -> ChatTab(repo, id)
+            1 -> page.value?.let { TodayTab(repo, it, onChanged = { page.refresh() }, onWatch = onWatch, onOpenStaff = { a -> staff = a }) }
+            2 -> BoardTab(repo, onWatch = onWatch, onOpenCard = onOpenCard, onNewCard = onNewCard, project = id)
+            3 -> page.value?.let { TeamTab(repo, it, onChanged = { page.refresh() }) }
+            4 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
                 val journal = page.value?.journal.orEmpty()
                 if (journal.isNotEmpty()) {
                     var lastDay = ""
@@ -644,7 +646,110 @@ private fun TeamTab(repo: Repo, pg: ProjectPageDto, onChanged: () -> Unit) {
 }
 
 private val planStates = mapOf("drafting" to "Planning its day…", "waiting" to "Plan waiting for you", "approved" to "Plan approved", "declined" to "Plan declined", "idle" to "Nothing planned today")
-private val entryKinds = mapOf("plan" to "Plan", "approved" to "Approved", "declined" to "Declined", "result" to "Card", "report" to "Report", "instruction" to "Instruction", "question" to "Question", "reply" to "Your answer", "handoff" to "Handed on", "action" to "Needs you")
+/**
+ * A project's chat: its staff's plans, results and reports as they happen, with what you write to one of them or to
+ * everyone and their answers. Each one written to answers in a short session of its own as soon as the project has
+ * room; answering never starts work, so anything asked for goes into their next plan, for you to approve.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ChatTab(repo: Repo, id: String) {
+    val path = "/api/projects/" + java.net.URLEncoder.encode(id, "UTF-8") + "/chat"
+    val chat = rememberPolled(4000, "chat-$id") { repo.api.getJson<ProjectChatDto>(path) }
+    var work by remember { mutableStateOf(true) }
+    var to by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val c = chat.value
+    val shown = c?.entries.orEmpty().filter { work || it.kind == "chat" || it.kind == "answer" }
+    LaunchedEffect(shown.lastOrNull()?.id) { // the newest at the foot, as in any chat: day headings and an error line are items too
+        if (shown.isNotEmpty()) list.scrollToItem(shown.size + shown.map { it.day }.distinct().size - 1 + (if (chat.error != null) 1 else 0))
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("With the team, and what they are doing", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            FilterChip(selected = work, onClick = { work = !work }, label = { Text("Work updates") })
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (c == null && chat.loading) item { app.talaria.ui.components.SkeletonCard(lines = 3) }
+            chat.error?.let { item { ErrorNote(it) } }
+            if (c != null && shown.isEmpty()) item {
+                Text(if (work) "Nothing yet. Write to one of the staff or to everyone. Their plans, results and reports show here as they happen." else "No messages yet.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            var lastDay = ""
+            shown.forEach { e ->
+                if (e.day != lastDay) {
+                    lastDay = e.day
+                    item(key = "day-" + e.day) { Text(e.day, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+                }
+                item(key = e.id) { ChatLine(e) }
+            }
+        }
+        if (c != null) {
+            val queued = c.pending.filter { it.state != "answering" }.map { it.name }
+            val answering = c.pending.filter { it.state == "answering" }.map { it.name }
+            val parts = buildList {
+                if (answering.isNotEmpty()) add(names(answering) + (if (answering.size > 1) " are" else " is") + " answering…")
+                if (queued.isNotEmpty()) add(if (c.status == "active") names(queued) + " will answer when there is room." else names(queued) + " will answer once the project is active again (it is ${c.status}).")
+            }
+            if (parts.isNotEmpty()) Text(parts.joinToString(" "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            error?.let { ErrorNote(it, Modifier.padding(horizontal = 16.dp)) }
+            val live = c.staff.filter { !it.paused }
+            if (c.staff.isEmpty()) Text("Hire staff to chat with them: their updates show here as they work.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+            else Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = to == "", onClick = { to = "" }, label = { Text("Everyone") })
+                    live.forEach { a -> FilterChip(selected = to == a.id, onClick = { to = a.id }, label = { Text(a.name) }) }
+                }
+                SendBox(if (to == "") "Write to everyone…" else "Write to " + (live.firstOrNull { it.id == to }?.name ?: "them") + "…", !busy) { text, clear ->
+                    busy = true
+                    scope.launch {
+                        try {
+                            repo.api.postJson("/api/projects", buildJsonObject { put("action", "chat"); put("id", id); put("agent", to); put("text", text) })
+                            error = null; clear(); chat.refresh()
+                        } catch (e: Exception) { error = e.message }
+                        busy = false
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun names(l: List<String>): String = if (l.size < 2) l.joinToString("") else l.dropLast(1).joinToString(", ") + " and " + l.last()
+
+/** One line of the chat: yours on the right, a staff member's answer on the left, their work as a quiet note. */
+@Composable
+private fun ChatLine(e: JournalDto) {
+    val time = e.at.drop(11).take(5)
+    when (e.kind) {
+        "chat", "answer" -> {
+            val mine = e.kind == "chat"
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                androidx.compose.material3.Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(0.85f).wrapContentWidth(if (mine) Alignment.End else Alignment.Start),
+                ) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text((e.who.ifEmpty { "You" }) + " · " + time, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (mine) Text(e.text, style = MaterialTheme.typography.bodyMedium) else Markdown(e.text.take(4000))
+                    }
+                }
+            }
+        }
+        else -> Column(Modifier.fillMaxWidth().padding(start = 4.dp)) {
+            Text(time + " · " + e.who.ifEmpty { "you" } + " · " + (entryKinds[e.kind] ?: e.kind), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(e.text.take(400), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+private val entryKinds = mapOf("plan" to "Plan", "approved" to "Approved", "declined" to "Declined", "result" to "Card", "report" to "Report", "instruction" to "Instruction", "question" to "Question", "reply" to "Your answer", "handoff" to "Handed on", "action" to "Needs you", "chat" to "Chat", "answer" to "Answer")
 
 /** A text box with Send: a word to a staff member, to the whole team, or an answer to a question. */
 @Composable

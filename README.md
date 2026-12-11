@@ -1775,6 +1775,21 @@ An agent can work on a code repository and propose its changes as a pull request
   installed where the tools run, which it cannot do for you. You can also sign in yourself: `gh auth login`, then `gh auth setup-git`.
 - These tools are the `git` tool area. The SaaS template's Engineer has it; a staff member hired before needs `git` ticked under its tool areas.
 
+### A project's chat
+
+Each project's page opens with its **Chat**: one timeline of what its staff do (plans, what each card came to, end-of-day reports, hand-offs and
+requests for your OK) with what you write and their answers. **Work updates** hides the work and leaves the conversation.
+
+- **Write to one of them or to everyone.** Pick a name, or start with `@Name`. Everyone means each staff member who is not paused.
+- **Each one you wrote to answers** in a short session of its own, with its own model and instructions, from its notes, its last report, the board
+  and the day's work. It starts as soon as the project has room for a task, at any hour; a project that is paused or past its daily limit answers
+  once it is open again. The page says who is answering and who is waiting for room. An answer costs what a short session costs, within the
+  project's limit.
+- **Answering never starts work.** Anything you ask for goes into that staff member's next plan (`plan_add`), which you approve as usual, and the
+  instructions you sent with **Tell** stay for its next work session.
+- **You are told.** An answer, each end-of-day report, a plan waiting for you and a request for your OK each send a notification.
+- It keeps the last 14 days (the journal keeps 90). The Android app has the same, as the project's first tab.
+
 ### Named agents
 
 **Tasks, Up next, Your agents** lets you make named agents: a name, an icon, a one-line **Choose this agent for** description (up to

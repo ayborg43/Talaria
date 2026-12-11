@@ -177,6 +177,12 @@ CREATE TABLE IF NOT EXISTS project_actions(
 	settled INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS project_actions_status ON project_actions(project, status);
+CREATE TABLE IF NOT EXISTS project_chat_wait(
+	project TEXT NOT NULL,
+	agent TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	PRIMARY KEY(project, agent)
+);
 CREATE TABLE IF NOT EXISTS project_wishes(
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	project TEXT NOT NULL,
