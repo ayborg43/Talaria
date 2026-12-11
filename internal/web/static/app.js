@@ -131,17 +131,22 @@ start();
 // ---------- markdown (small, and safe: it only ever builds elements and text) ----------
 // A link written as [label](https://address) is shown as its label with the address it really goes to beside it, so a
 // label can never hide where a tap leads. Only http and https are links; a bare address is shown as itself.
-const INLINE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>]+[^\s<>.,;:!?')\]]|\/api\/files\/[0-9a-fA-F]+)/g;
+// Also: *italic* or _italic_ (not inside a word, so 2*3*4 and snake_case stay as written), ~~struck~~, and a <br> a
+// table cell uses for a line break, which is the only tag ever taken from the text.
+const INLINE = /(`[^`\n]+`|\*\*(?:[^*\n]|\*(?!\*))+?\*\*|~~[^~\n]+~~|(?<![\w*])\*(?![\s*])[^*\n]*?[^\s*]\*(?![\w*])|(?<![\w_])_(?![\s_])[^_\n]*?[^\s_]_(?![\w_])|<br\s*\/?>|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>]+[^\s<>.,;:!?')\]]|\/api\/files\/[0-9a-fA-F]+)/g;
 function hostOf(url) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } }
 function inline(text) {
   const out = []; let last = 0, m;
-  INLINE.lastIndex = 0;
-  while ((m = INLINE.exec(text))) {
+  const re = new RegExp(INLINE); // its own position: inline calls itself for what is inside bold or italics
+  while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
     const t = m[0];
     let link;
     if (t.startsWith('`')) out.push(h('code', { text: t.slice(1, -1) }));
-    else if (t.startsWith('**')) out.push(h('b', { text: t.slice(2, -2) }));
+    else if (t.startsWith('**')) out.push(h('b', null, ...inline(t.slice(2, -2)))); // code or a link inside bold still renders
+    else if (t.startsWith('~~')) out.push(h('s', null, ...inline(t.slice(2, -2))));
+    else if (/^<br/i.test(t)) out.push(document.createElement('br'));
+    else if ((t[0] === '*' || t[0] === '_') && t.length > 2) out.push(h('i', null, ...inline(t.slice(1, -1))));
     else if (t.startsWith('/api/files/')) out.push(fileChip(t)); // a kept file, served by this server
     else if (t.startsWith('[') && (link = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(t))) {
       const host = hostOf(link[2]);
@@ -155,7 +160,20 @@ function inline(text) {
   return out;
 }
 function isTableSep(line) { return /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(line) && line.includes('-'); }
-function tableRow(line) { return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim()); }
+// A cell may hold a pipe written as \| , and one inside `code`; neither ends the cell.
+function tableRow(line) {
+  const s = line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
+  const cells = []; let cur = '', code = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '\\' && s[i + 1] === '|') { cur += '|'; i++; continue; }
+    if (c === '`') code = !code;
+    if (c === '|' && !code) { cells.push(cur.trim()); cur = ''; continue; }
+    cur += c;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
 function prose(text, frag) {
   let para = [], list = null, quote = [], table = null;
   const flushPara = () => { if (para.length) { frag.append(h('p', null, ...para.flatMap((l, i) => i ? [document.createElement('br'), ...inline(l)] : inline(l)))); para = []; } };
@@ -164,9 +182,10 @@ function prose(text, frag) {
   const flushTable = () => {
     if (!table) return;
     const t = h('table');
-    const head = h('tr', null, ...table[0].map((c) => h('th', null, ...inline(c))));
-    t.append(head);
-    for (const row of table.slice(1)) t.append(h('tr', null, ...row.map((c) => h('td', null, ...inline(c)))));
+    const cols = table[0].length;
+    const fit = (row) => { const r = row.slice(0, cols); while (r.length < cols) r.push(''); return r; }; // every row as wide as the head
+    t.append(h('thead', null, h('tr', null, ...table[0].map((c) => h('th', null, ...inline(c))))));
+    t.append(h('tbody', null, ...table.slice(1).map((row) => h('tr', null, ...fit(row).map((c) => h('td', null, ...inline(c)))))));
     const wrap = h('div', { class: 'tablewrap' }, t);
     frag.append(wrap); table = null;
   };
