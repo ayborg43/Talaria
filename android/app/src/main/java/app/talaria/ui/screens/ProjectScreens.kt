@@ -47,6 +47,9 @@ import app.talaria.data.HireDto
 import app.talaria.data.ProposalDto
 import app.talaria.data.StaffDto
 import app.talaria.data.ProjectsDto
+import app.talaria.data.ProjectTemplateDto
+import app.talaria.data.ProjectDayDto
+import app.talaria.data.*
 import app.talaria.data.Repo
 import app.talaria.ui.components.Button
 import app.talaria.ui.components.EmptyState
@@ -203,8 +206,8 @@ fun ProjectFormScreen(repo: Repo, project: ProjectDto?, onDone: (String?) -> Uni
     var dayEnd by remember { mutableStateOf(project?.hours?.end ?: "17:00") }
     var weekends by remember { mutableStateOf(project?.hours?.weekends ?: true) }
     var autoPlan by remember { mutableStateOf(project?.auto_plan ?: false) }
-    var template by remember { mutableStateOf<TemplateDto?>(null) }
-    var templates by remember { mutableStateOf<List<TemplateDto>>(emptyList()) }
+    var template by remember { mutableStateOf<ProjectTemplateDto?>(null) }
+    var templates by remember { mutableStateOf<List<ProjectTemplateDto>>(emptyList()) }
     if (project == null) LaunchedEffect(Unit) { templates = runCatching { repo.api.getJson<ProjectsDto>("/api/projects").templates }.getOrDefault(emptyList()) }
     val blanks = template?.let { t -> Regex("""\[[^\]]+]""").findAll(t.brief).map { it.value }.filter { brief.contains(it) }.toList() }.orEmpty()
     var error by remember { mutableStateOf<String?>(null) }
@@ -669,7 +672,7 @@ private class DayActions(val id: String, val busy: Boolean, val post: (JsonObjec
 /** One staff member's day: how it is now (with Watch), its plan, the plan's cards to change, and a word to it. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun DayPanel(t: TodayDto, pg: ProjectPageDto, a: DayActions, onWatch: (String) -> Unit, onOpen: (() -> Unit)?, onDecline: (TodayDto) -> Unit, onChange: (TodayDto, CardDto) -> Unit) {
+private fun DayPanel(t: ProjectDayDto, pg: ProjectPageDto, a: DayActions, onWatch: (String) -> Unit, onOpen: (() -> Unit)?, onDecline: (ProjectDayDto) -> Unit, onChange: (ProjectDayDto, CardDto) -> Unit) {
     val plan = t.plan
     Panel(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp)) {
@@ -721,7 +724,7 @@ private fun DayPanel(t: TodayDto, pg: ProjectPageDto, a: DayActions, onWatch: (S
 
 /** The dialogs a day's panels open: decline a plan, and change one of its cards. */
 @Composable
-private fun DayDialogs(pg: ProjectPageDto, a: DayActions, declining: TodayDto?, onDeclined: () -> Unit, changing: Pair<TodayDto, CardDto>?, onChanged: () -> Unit) {
+private fun DayDialogs(pg: ProjectPageDto, a: DayActions, declining: ProjectDayDto?, onDeclined: () -> Unit, changing: Pair<ProjectDayDto, CardDto>?, onChanged: () -> Unit) {
     declining?.let { t ->
         var why by remember(t.agent) { mutableStateOf("") }
         AlertDialog(
@@ -781,8 +784,8 @@ private fun TodayTab(repo: Repo, pg: ProjectPageDto, onChanged: () -> Unit, onWa
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var declining by remember { mutableStateOf<TodayDto?>(null) }
-    var changing by remember { mutableStateOf<Pair<TodayDto, CardDto>?>(null) }
+    var declining by remember { mutableStateOf<ProjectDayDto?>(null) }
+    var changing by remember { mutableStateOf<Pair<ProjectDayDto, CardDto>?>(null) }
     var refusing by remember { mutableStateOf<ActionDto?>(null) }
     val a = DayActions(pg.project.id, busy) { body, then ->
         scope.launch {
@@ -887,8 +890,8 @@ private fun StaffScreen(repo: Repo, project: String, agent: String, onBack: () -
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var declining by remember { mutableStateOf<TodayDto?>(null) }
-    var changing by remember { mutableStateOf<Pair<TodayDto, CardDto>?>(null) }
+    var declining by remember { mutableStateOf<ProjectDayDto?>(null) }
+    var changing by remember { mutableStateOf<Pair<ProjectDayDto, CardDto>?>(null) }
     val a = DayActions(project, busy) { body, then ->
         scope.launch {
             busy = true

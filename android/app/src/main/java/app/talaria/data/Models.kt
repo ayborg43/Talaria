@@ -184,7 +184,7 @@ data class ProjectDto(
 
 /** A quick start for a kind of project: a brief with blanks in [square brackets] to fill in, and staff to hire. */
 @Serializable
-data class TemplateDto(val id: String = "", val name: String = "", val about: String = "", val brief: String = "", val staff: List<HireDto> = emptyList())
+data class ProjectTemplateDto(val id: String = "", val name: String = "", val about: String = "", val brief: String = "", val staff: List<HireDto> = emptyList())
 
 /** Something a project's staff wanted to do that needs your OK, kept exactly as asked. */
 @Serializable
@@ -201,7 +201,7 @@ data class ActionDto(
 
 /** One staff member's day: its plan, and the cards that wait for the plan's approval. */
 @Serializable
-data class TodayDto(
+data class ProjectDayDto(
     val agent: String = "", val name: String = "", val role: String = "", val hours: String = "", val working: Boolean = false,
     val plan: PlanDto? = null, val proposed: List<CardDto> = emptyList(),
     /** working, waiting (its plan waits for you), paused, off (outside its hours) or idle. */
@@ -221,7 +221,7 @@ data class TodayDto(
 data class ProjectsDto(
     val available: Boolean = false, val projects: List<ProjectDto> = emptyList(), val project: String = "",
     val max_projects: Int = 10, val max_running: Int = 3, val max_brief: Int = 4000, val max_spend_per_day: Double = 1000.0,
-    val templates: List<TemplateDto> = emptyList(),
+    val templates: List<ProjectTemplateDto> = emptyList(),
     /** What an import changed on the way. */
     val notes: List<String> = emptyList(),
 )
@@ -250,9 +250,9 @@ data class ProjectPageDto(
     val project: ProjectDto = ProjectDto(), val feed: List<FeedEntry> = emptyList(), val folder: String = "",
     val team: List<StaffDto> = emptyList(), val models: List<StaffModelDto> = emptyList(), val max_team: Int = 8,
     val can_propose: Boolean = false, val team_cost: Double = 0.0, val team_cost_known: Boolean = true, val sessions_per_day: Int = 3,
-    val day: String = "", val today: List<TodayDto> = emptyList(), val questions: List<JournalDto> = emptyList(), val journal: List<JournalDto> = emptyList(),
+    val day: String = "", val today: List<ProjectDayDto> = emptyList(), val questions: List<JournalDto> = emptyList(), val journal: List<JournalDto> = emptyList(),
     val notes: String = "", val own_notes: String = "", val told: List<MessageDto> = emptyList(), val max_notes: Int = 16384, val max_own_notes: Int = 4096,
-    val actions: List<ActionDto> = emptyList(), val templates: List<TemplateDto> = emptyList(),
+    val actions: List<ActionDto> = emptyList(), val templates: List<ProjectTemplateDto> = emptyList(),
 )
 
 @Serializable data class ProposalDto(val proposal: List<HireDto> = emptyList())
