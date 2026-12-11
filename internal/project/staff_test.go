@@ -50,12 +50,15 @@ func TestModelsAreChosenByHowDemandingTheRoleIs(t *testing.T) {
 
 func TestARosterIsCheckedBeforeAnyoneIsHired(t *testing.T) {
 	st, p := staffRig(t)
-	var nine []Hire
-	for i := range 9 {
-		nine = append(nine, hire("Role", "N"+string(rune('a'+i)), Routine))
+	var over []Hire
+	for i := range persona.MaxTeam + 1 {
+		over = append(over, hire("Role", "N"+string(rune('a'+i)), Routine))
 	}
-	if _, err := st.Roster(p, nil, nine); err == nil {
-		t.Fatal("nine staff were accepted")
+	if _, err := st.Roster(p, nil, over); err == nil {
+		t.Fatal("one more than the most staff a project can have was accepted")
+	}
+	if _, err := st.Roster(p, nil, over[:persona.MaxTeam]); err != nil {
+		t.Fatalf("a full team was refused: %v", err)
 	}
 	if _, err := st.Roster(p, nil, []Hire{hire("A", "Sam", Routine), hire("B", "sam", Routine)}); err == nil {
 		t.Fatal("two staff with one name")
@@ -82,8 +85,8 @@ func TestARosterIsCheckedBeforeAnyoneIsHired(t *testing.T) {
 	if _, err := st.Roster(p, st.Agents.Team(p.ID), []Hire{hire("Editor", "ada", Routine)}); err == nil {
 		t.Fatal("a name already on the team")
 	}
-	if _, err := st.Roster(p, st.Agents.Team(p.ID), nine[:8]); err == nil {
-		t.Fatal("eight more on a team of one")
+	if _, err := st.Roster(p, st.Agents.Team(p.ID), over[:persona.MaxTeam]); err == nil {
+		t.Fatal("a full team's worth more on a team of one")
 	}
 }
 

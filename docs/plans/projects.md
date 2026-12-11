@@ -12,7 +12,7 @@ or the whole team.
 ## Defaults decided
 
 - Each morning's plans wait for your approval. A project can be switched to start plans by itself.
-- At most 8 agents per project, and at most 10 projects.
+- At most 16 agents per project (8 until 2026-12-11), and at most 10 projects.
 - Every project must have a daily spending limit. The global limit still applies on top.
 - Outward actions (sending, posting, deleting, spending) never run without you. Instead of being refused, they wait in
   the project's "Needs you" list (phase 5).

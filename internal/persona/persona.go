@@ -28,7 +28,7 @@ const (
 	MaxDescription  = 120
 	MaxRole         = 40
 	// MaxTeam is the most agents one project can have on its staff.
-	MaxTeam = 8
+	MaxTeam = 16
 )
 
 // ScopeGroups are the tool areas an agent can be limited to. An agent with no scopes may use them all (subject
