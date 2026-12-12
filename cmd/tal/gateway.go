@@ -302,7 +302,7 @@ func runGateway(c *cli) error {
 				if err := c.spend.ProjectPaused(p.ID); err != nil {
 					return 0, true, err.Error()
 				}
-				return p.Running, true, ""
+				return min(p.Running, c.cfg.Parallel()), true, ""
 			}}
 		c.rt.SetKanban(board)
 	}
@@ -433,6 +433,7 @@ func runGateway(c *cli) error {
 			Gateway:  s.name,
 			Exec:     runner.run,
 			Paused:   pause.Paused,
+			Parallel: c.cfg.Parallel, // Settings can change it while it runs
 			Activity: s.sink,
 			// A card follows its task, and a card that was waiting for room starts when a task ends or at the next look.
 			OnFinish: board.Finished,

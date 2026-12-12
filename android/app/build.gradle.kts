@@ -15,8 +15,8 @@ android {
         applicationId = "app.talaria"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.3.7"
+        versionCode = 11
+        versionName = "0.3.8"
     }
 
     // Your own signing key: put its details in android/keystore.properties (see README). Without that file a release

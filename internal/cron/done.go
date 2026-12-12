@@ -124,7 +124,7 @@ func RetryChatTask(s *Store, ctl Control, gateway string, chatID int64, id strin
 	if gateway == "" {
 		gateway = DefaultGateway
 	}
-	j, err := s.RetryTask(id, gateway, chatID, runningTasks(ctl, gateway, chatID), maxTasksPerChat)
+	j, err := s.RetryTask(id, gateway, chatID, runningTasks(ctl, gateway, chatID), tasksPerChat(ctl))
 	if err != nil {
 		return Job{}, err
 	}
@@ -142,7 +142,7 @@ func StartChatTask(s *Store, ctl Control, gateway string, chatID int64, name, pr
 		gateway = DefaultGateway
 	}
 	j, err := s.AddTask(Job{Name: name, Kind: KindTask, Prompt: prompt, Gateway: gateway, ChatID: chatID, TimeoutSec: defaultTaskMinutes * 60},
-		runningTasks(ctl, gateway, chatID), maxTasksPerChat)
+		runningTasks(ctl, gateway, chatID), tasksPerChat(ctl))
 	if err != nil {
 		return Job{}, err
 	}
@@ -160,7 +160,7 @@ func StartFollowUp(s *Store, ctl Control, gateway string, chatID int64, name, pr
 	}
 	j, err := s.AddTask(Job{Name: name, Kind: KindTask, Prompt: prompt, Gateway: gateway, ChatID: chatID, Parent: parent, TimeoutSec: defaultTaskMinutes * 60,
 		Untrusted: untrusted, Agent: agent}, // a follow-up of a run that carried outside text carries it too
-		runningTasks(ctl, gateway, chatID), maxTasksPerChat)
+		runningTasks(ctl, gateway, chatID), tasksPerChat(ctl))
 	if err != nil {
 		return Job{}, err
 	}
@@ -177,7 +177,7 @@ func StartRoutine(s *Store, ctl Control, gateway string, chatID int64, name, rou
 		gateway = DefaultGateway
 	}
 	j, err := s.AddTask(Job{Name: name, Kind: KindTask, Prompt: "Repeat the saved routine " + name + ".", Gateway: gateway, ChatID: chatID, Routine: routineID, TimeoutSec: defaultTaskMinutes * 60},
-		runningTasks(ctl, gateway, chatID), maxTasksPerChat)
+		runningTasks(ctl, gateway, chatID), tasksPerChat(ctl))
 	if err != nil {
 		return Job{}, err
 	}
@@ -209,7 +209,7 @@ func StartTask(s *Store, ctl Control, j Job) (Job, error) {
 	if j.TimeoutSec <= 0 {
 		j.TimeoutSec = defaultTaskMinutes * 60
 	}
-	j, err := s.AddTask(j, runningTasks(ctl, j.Gateway, j.ChatID), maxTasksPerChat)
+	j, err := s.AddTask(j, runningTasks(ctl, j.Gateway, j.ChatID), tasksPerChat(ctl))
 	if err != nil {
 		return Job{}, err
 	}

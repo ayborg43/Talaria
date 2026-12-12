@@ -315,6 +315,14 @@ type fakeCtl struct {
 	woken  int
 	runs   []RunInfo
 	cancel map[string]bool
+	limit  int // runs at once, when the test sets it
+}
+
+func (c *fakeCtl) Limit() int {
+	if c.limit > 0 {
+		return c.limit
+	}
+	return 6
 }
 
 func (f *fakeCtl) Wake()                                     { f.mu.Lock(); f.woken++; f.mu.Unlock() }
@@ -363,7 +371,7 @@ func TestTaskStart(t *testing.T) {
 
 func TestAChatHasAtMostThreeTasks(t *testing.T) {
 	s := newStore(t, utc("2026-10-20 10:00"))
-	ctl := &fakeCtl{runs: []RunInfo{{ID: "r1", Name: "a", Kind: KindTask, Running: true}, {ID: "r2", Name: "b", Kind: KindTask}}}
+	ctl := &fakeCtl{limit: 3, runs: []RunInfo{{ID: "r1", Name: "a", Kind: KindTask, Running: true}, {ID: "r2", Name: "b", Kind: KindTask}}}
 	reg := taskTools(t, s, ctl, Targets{})
 	if _, err := runTool(t, reg, "task_start", `{"task":"third"}`); err != nil {
 		t.Fatal(err)

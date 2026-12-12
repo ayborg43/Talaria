@@ -2163,11 +2163,30 @@ function usageCard() {
     fill(body, 
       seg,
       spendBox(r.spend),
+      parallelBox(r.parallel),
       h('div', { class: 'field-note', role: 'status', text: r.summary }),
       rep.total.totals.calls ? bars : null,
       table('By model', rep.by_model), table('By kind of work', rep.by_kind), table('By agent', rep.by_agent), table('By who asked', rep.by_source),
       h('details', null, h('summary', { text: 'What each model costs (dollars for a million tokens, in and out)' }),
         h('div', { class: 'field-note', text: "Your own figures, from the service's price list. Without them a model is counted in tokens only." }), price));
+  };
+  // parallelBox sets how much background work runs at once: more gets more done, and takes more memory and money.
+  const parallelBox = (pl) => {
+    if (!pl) return null;
+    const pick = h('select', { class: 'rule-select', 'aria-label': 'Background work at once' },
+      Array.from({ length: pl.max }, (_, i) => h('option', { value: String(i + 1), text: String(i + 1) + (i + 1 === pl.default ? ' (default)' : '') })));
+    pick.value = String(pl.now);
+    const note = h('div', { class: 'field-note', role: 'status' });
+    pick.onchange = async () => {
+      try {
+        await api('/api/usage/parallel', { method: 'POST', body: { n: Number(pick.value) } });
+        note.textContent = 'Saved: up to ' + pick.value + ' at once, from now on.';
+      } catch (e) { failed(e); pick.value = String(pl.now); }
+    };
+    return h('div', null,
+      h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'Background work at once' }), pick),
+      h('div', { class: 'field-note', text: "How many scheduled jobs, tasks and project cards (with staff planning, reports and chat answers) run at the same time. Each is a whole agent at work, so more gets more done at once but takes more memory and spends faster. A project runs no more than this, whatever it is set to." }),
+      note);
   };
   // spendBox is where spending stands against the limits, and the two fields that set them.
   const spendBox = (sp) => {
@@ -2995,7 +3014,7 @@ function projectPage() {
   brief.value = p.brief || '';
   const name = h('input', { type: 'text', maxlength: '60', autocomplete: 'off' }); name.value = p.name;
   const spend = h('input', { type: 'number', min: '0.01', step: '0.01', max: String(PROJ.maxSpend) }); spend.value = String(p.spend_per_day);
-  const running = h('select', { class: 'rule-select' }, Array.from({ length: PROJ.maxRunning }, (_, i) => h('option', { value: String(i + 1), text: String(i + 1) })));
+  const running = h('select', { class: 'rule-select' }, Array.from({ length: Math.max(PROJ.maxRunning, p.running || 1) }, (_, i) => h('option', { value: String(i + 1), text: String(i + 1) })));
   running.value = String(p.running);
   const hrs = p.hours && p.hours.start ? p.hours : { start: '09:00', end: '17:00', weekends: true };
   const hStart = h('input', { type: 'time', 'aria-label': 'Day starts' }); hStart.value = hrs.start;

@@ -401,6 +401,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/usage", s.authed(s.usageGet))
 	mux.HandleFunc("POST /api/usage", s.authed(s.usagePost))
 	mux.HandleFunc("POST /api/usage/limits", s.authed(s.usageLimitsPost))
+	mux.HandleFunc("POST /api/usage/parallel", s.authed(s.usageParallelPost))
 	mux.HandleFunc("GET /api/phone", s.authed(s.phoneStatus))
 	mux.HandleFunc("POST /api/memory/consolidate", s.authed(s.memoryConsolidate))
 	mux.HandleFunc("GET /api/phone/link", s.authed(s.phoneLink))

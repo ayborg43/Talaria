@@ -81,3 +81,5 @@ func (fullSlots) Runs(string, int64) []cron.RunInfo {
 	return []cron.RunInfo{{ID: "a", Kind: cron.KindTask, Running: true}, {ID: "b", Kind: cron.KindTask, Running: true}, {ID: "c", Kind: cron.KindTask, Running: true}}
 }
 func (fullSlots) Cancel(string, int64, string) bool { return false }
+
+func (fullSlots) Limit() int { return 3 }

@@ -43,7 +43,7 @@ const (
 	MaxProjects   = 10
 	MaxNameRunes  = 60
 	MaxBriefRunes = 4000
-	MaxRunning    = 3 // tasks at once in one project; the most any chat may have
+	MaxRunning    = 16 // tasks at once in one project, at most; the gateway's own limit on background work is the real bound
 	MaxFeed       = 100
 	MaxFeedRunes  = 4000
 	// MaxSpendPerDay is a sanity bound on the daily limit, in dollars, so a slip of the keyboard does not allow a fortune.

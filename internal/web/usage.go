@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -56,6 +57,9 @@ func (s *Server) usageGet(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"available": true, "report": rep, "summary": rep.Summary(periodName(days)), "prices": s.priceRows()}
 	if s.Spend != nil {
 		out["spend"] = s.Spend.Status()
+	}
+	if s.Cfg != nil {
+		out["parallel"] = map[string]int{"now": s.Cfg.Parallel(), "default": config.DefaultParallel, "max": config.MaxParallel}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -148,6 +152,30 @@ func (s *Server) usageLimitsPost(w http.ResponseWriter, r *http.Request) {
 		return *v
 	}
 	s.Cfg.SetSpendLimits(val(in.Day), val(in.Month))
+	if !s.writeConfig(w) {
+		return
+	}
+	s.usageGet(w, r)
+}
+
+// usageParallelPost sets how much background work runs at once: scheduled jobs, tasks and projects' cards, planning,
+// reports and chat answers. It takes effect at once, and is saved.
+func (s *Server) usageParallelPost(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		N int `json:"n"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if s.Cfg == nil {
+		fail(w, http.StatusNotImplemented, "settings are not available here")
+		return
+	}
+	if in.N < 1 || in.N > config.MaxParallel {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("background work at once is 1 to %d", config.MaxParallel))
+		return
+	}
+	s.Cfg.SetParallel(in.N)
 	if !s.writeConfig(w) {
 		return
 	}

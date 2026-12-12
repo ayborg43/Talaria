@@ -20,10 +20,17 @@ type Control interface {
 }
 
 const (
-	maxTasksPerChat    = 3
 	defaultTaskMinutes = 30
 	maxTaskMinutes     = 120
 )
+
+// tasksPerChat is how many tasks one chat may have going: as many as the scheduler runs at once.
+func tasksPerChat(ctl Control) int {
+	if l, ok := ctl.(interface{ Limit() int }); ok {
+		return l.Limit()
+	}
+	return 6
+}
 
 // runningTasks is the IDs of the chat's tasks the scheduler has going: running
 // or waiting for a slot.
@@ -53,7 +60,7 @@ func RegisterTaskTools(r *tool.Registry, s *Store, ctl Control, gateway string, 
 		Description: "Start a long piece of work in the background and carry on talking. It runs on its own, with its own copy of your tools, and its final reply is sent to this chat when it finishes. " +
 			"Use it for work that would take more than about a minute (research, a long browser session, a big refactor), not for quick lookups. " +
 			"It has no memory of this conversation, so the task must be fully self-contained. It cannot ask the user anything: tools that need approval are denied unless allow_risky is true, " +
-			"so set that only when the task truly needs them; the user sees it when approving. At most " + fmt.Sprint(maxTasksPerChat) + " tasks run at once per chat.",
+			"so set that only when the task truly needs them; the user sees it when approving. Only so many tasks run at once per chat (the user sets how many); past that it says so.",
 		Schema:        schema,
 		NeedsApproval: true,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
@@ -77,7 +84,7 @@ func RegisterTaskTools(r *tool.Registry, s *Store, ctl Control, gateway string, 
 			}
 			j, err := s.AddTask(Job{Name: a.Name, Kind: KindTask, Prompt: a.Task, Gateway: gateway, ChatID: chatID,
 				AllowRisky: a.AllowRisky, Profile: profile, Environment: environment, TimeoutSec: minutes * 60},
-				runningTasks(ctl, gateway, chatID), maxTasksPerChat)
+				runningTasks(ctl, gateway, chatID), tasksPerChat(ctl))
 			if err != nil {
 				return "", err
 			}

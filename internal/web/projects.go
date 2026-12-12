@@ -80,7 +80,7 @@ func (s *Server) projectsState() (map[string]any, error) {
 	for _, p := range list {
 		views = append(views, s.viewOf(p))
 	}
-	return map[string]any{"available": true, "projects": views, "max_projects": project.MaxProjects, "max_running": project.MaxRunning,
+	return map[string]any{"available": true, "projects": views, "max_projects": project.MaxProjects, "max_running": s.maxRunning(),
 		"max_brief": project.MaxBriefRunes, "max_spend_per_day": project.MaxSpendPerDay, "templates": project.Templates}, nil
 }
 
@@ -916,4 +916,12 @@ func (s *Server) projectChat(w http.ResponseWriter, r *http.Request) {
 	}
 	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 	writeJSON(w, http.StatusOK, s.chatState(p, after))
+}
+
+// maxRunning is the most tasks a project may be set to run at once: no more than background work runs at once.
+func (s *Server) maxRunning() int {
+	if s.Cfg == nil {
+		return project.MaxRunning
+	}
+	return min(project.MaxRunning, s.Cfg.Parallel())
 }

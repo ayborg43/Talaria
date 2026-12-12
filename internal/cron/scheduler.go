@@ -80,12 +80,17 @@ type Scheduler struct {
 	Timeout     time.Duration // per-run limit; default 10m
 	MaxTimeout  time.Duration // the most a job may ask for with its own timeout; default 2h
 	MaxParallel int           // concurrent runs; default 2
+	// Parallel, when set, is the number of concurrent runs as it is now, read before each run starts, so it can be
+	// changed while the scheduler runs. It takes the place of MaxParallel.
+	Parallel func() int
 	// ShutdownTimeout bounds how long Run waits for in-flight runs after ctx
 	// ends; default 30s. Runs that ignore cancellation are abandoned after it.
 	ShutdownTimeout time.Duration
 
 	now     func() time.Time // tests override
-	sem     chan struct{}
+	slotMu  sync.Mutex
+	inUse   int           // runs holding a slot
+	freed   chan struct{} // closed, and made again, whenever one is given back
 	wg      sync.WaitGroup
 	mu      sync.Mutex
 	running map[string]bool
@@ -214,12 +219,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 	if s.OnTick != nil {
 		s.OnTick()
 	}
-	if s.sem == nil {
-		n := s.MaxParallel
-		if n <= 0 {
-			n = 2
-		}
-		s.sem = make(chan struct{}, n)
+	if s.running == nil {
 		s.running = map[string]bool{}
 		s.runs = map[string]*run{}
 	}
@@ -256,10 +256,9 @@ func (s *Scheduler) tick(ctx context.Context) {
 				delete(s.runs, j.ID)
 				s.mu.Unlock()
 			}()
-			select {
-			case s.sem <- struct{}{}:
-				defer func() { <-s.sem }()
-			case <-rctx.Done():
+			if s.acquire(rctx) {
+				defer s.release()
+			} else {
 				switch {
 				case ctx.Err() == nil: // cancelled while waiting for a slot
 					s.finishCancelled(ctx, j)
@@ -449,4 +448,51 @@ func workerKind(j Job) string {
 		return activity.Watch
 	}
 	return activity.Job
+}
+
+// Limit is how many runs may go at once, as it is now.
+func (s *Scheduler) Limit() int {
+	if s.Parallel != nil {
+		if n := s.Parallel(); n > 0 {
+			return n
+		}
+	}
+	if s.MaxParallel > 0 {
+		return s.MaxParallel
+	}
+	return 2
+}
+
+// acquire waits for a slot to run in, and says false if ctx ends first. A limit raised while it waits is seen
+// within a few seconds; one lowered lets those running finish.
+func (s *Scheduler) acquire(ctx context.Context) bool {
+	for {
+		s.slotMu.Lock()
+		if s.inUse < s.Limit() {
+			s.inUse++
+			s.slotMu.Unlock()
+			return true
+		}
+		if s.freed == nil {
+			s.freed = make(chan struct{})
+		}
+		freed := s.freed
+		s.slotMu.Unlock()
+		select {
+		case <-freed:
+		case <-time.After(5 * time.Second):
+		case <-ctx.Done():
+			return false
+		}
+	}
+}
+
+func (s *Scheduler) release() {
+	s.slotMu.Lock()
+	defer s.slotMu.Unlock()
+	s.inUse--
+	if s.freed != nil {
+		close(s.freed)
+		s.freed = nil
+	}
 }

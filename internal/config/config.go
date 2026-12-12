@@ -164,6 +164,20 @@ func (c *Config) SpendLimits() (day, month float64) {
 	return c.Limits.SpendPerDay, c.Limits.SpendPerMonth
 }
 
+// Parallel is how much background work runs at once, as it is now: it can change while Talaria runs.
+func (c *Config) Parallel() int {
+	liveMu.RLock()
+	defer liveMu.RUnlock()
+	return c.Limits.Runs()
+}
+
+// SetParallel changes how much background work runs at once, 1 to MaxParallel.
+func (c *Config) SetParallel(n int) {
+	liveMu.Lock()
+	defer liveMu.Unlock()
+	c.Limits.Parallel = max(1, min(n, MaxParallel))
+}
+
 // SetSpendLimits changes the spending limits.
 func (c *Config) SetSpendLimits(day, month float64) {
 	liveMu.Lock()
@@ -472,6 +486,27 @@ type Limits struct {
 	// are replaced by a short summary in what the model is sent. The stored conversation stays whole. Default 120000
 	// (about 30,000 tokens); 8000 or more; negative turns summarizing off.
 	ContextChars int `json:"context_chars,omitempty"`
+	// Parallel is how much background work runs at once on each chat service: scheduled jobs, tasks, projects' cards,
+	// their planning, reports and chat answers. Each is a whole agent run, so this is what bounds the memory it takes.
+	// Default DefaultParallel; 1 to MaxParallel. One chat (a project) may have that many tasks going, no more.
+	Parallel int `json:"parallel,omitempty"`
+}
+
+// DefaultParallel and MaxParallel are how much background work runs at once when none is set, and the most it may be.
+const (
+	DefaultParallel = 6
+	MaxParallel     = 16
+)
+
+// Runs is how much background work runs at once.
+func (l Limits) Runs() int {
+	switch {
+	case l.Parallel <= 0:
+		return DefaultParallel
+	case l.Parallel > MaxParallel:
+		return MaxParallel
+	}
+	return l.Parallel
 }
 
 // MinContextChars is the smallest context_chars the config takes: below it a summary would be larger than what it replaced.

@@ -223,6 +223,9 @@ type fakeControl struct {
 
 func (f *fakeControl) Wake()                             { f.mu.Lock(); f.woken++; f.mu.Unlock() }
 func (f *fakeControl) Runs(string, int64) []cron.RunInfo { return f.running }
+
+// Limit is three runs at once, as Talaria's own limit was before it could be set.
+func (f *fakeControl) Limit() int { return 3 }
 func (f *fakeControl) Cancel(_ string, _ int64, id string) bool {
 	f.cancelled = append(f.cancelled, id)
 	return true

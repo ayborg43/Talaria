@@ -53,7 +53,7 @@ func RegisterTools(r *tool.Registry, s *Store, create bool, staffing *Staffing) 
 			"name":{"type":"string","description":"a short name, at most %d characters"},
 			"brief":{"type":"string","description":"what it is, its goals and limits, at most %d characters"},
 			"spend_per_day":{"type":"number","description":"the most its work may cost in a day, in dollars"},
-			"running":{"type":"integer","minimum":1,"maximum":%d,"description":"how many of its tasks may run at once (default 2)"},
+			"running":{"type":"integer","minimum":1,"maximum":%d,"description":"how many of its tasks may run at once (default 2); the user's limit on background work at once still holds"},
 			"template":{"type":"string","enum":["%s"],"description":"the kind of project, when it is one of the templates"}},
 			"required":["name","spend_per_day"]}`, MaxNameRunes, MaxBriefRunes, MaxRunning, strings.Join(TemplateIDs(), `","`))),
 		// Asked first, unless the call is refused anyway (a template's brief missing or not filled in): then the

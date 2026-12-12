@@ -349,7 +349,11 @@ data class UsageReport(
 @Serializable data class UsagePrice(val profile: String = "", val model: String = "", val price_in: Double? = null, val price_out: Double? = null)
 
 @Serializable
-data class UsageDto(val available: Boolean = false, val report: UsageReport = UsageReport(), val summary: String = "", val prices: List<UsagePrice> = emptyList())
+data class UsageDto(val available: Boolean = false, val report: UsageReport = UsageReport(), val summary: String = "", val prices: List<UsagePrice> = emptyList(), val parallel: ParallelDto? = null)
+
+/** How much background work runs at once: what it is now, its default and the most it may be. */
+@Serializable
+data class ParallelDto(val now: Int = 6, val default: Int = 6, val max: Int = 16)
 
 // ---- while you were away (GET /api/digest) ----
 

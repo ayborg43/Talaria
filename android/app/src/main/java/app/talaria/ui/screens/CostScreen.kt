@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.talaria.data.ParallelDto
 import app.talaria.data.Repo
 import app.talaria.data.UsageDay
 import app.talaria.data.UsageDto
@@ -101,6 +102,7 @@ fun CostScreen(repo: Repo, onBack: () -> Unit, modifier: Modifier = Modifier) {
                     lines("Who asked", u.report.by_source)
                 }
             }
+            u?.parallel?.let { pl -> item { ParallelPanel(repo, pl, onSaved = { usage.refresh() }) } }
             if (u != null && u.available) {
                 item { SectionTitle("Prices") }
                 item {
@@ -184,6 +186,44 @@ private fun DayChart(days: List<UsageDay>) {
                 Text(days.firstOrNull()?.let { Cost.shortDate(it.date) }.orEmpty(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(days.lastOrNull()?.let { Cost.shortDate(it.date) }.orEmpty(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+    }
+}
+
+/** How much background work runs at once, with a minus and a plus: saved as soon as it changes. */
+@Composable
+private fun ParallelPanel(repo: Repo, pl: ParallelDto, onSaved: () -> Unit) {
+    var n by remember(pl.now) { mutableStateOf(pl.now) }
+    var note by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val save = { to: Int ->
+        busy = true; note = null
+        scope.launch {
+            try {
+                repo.api.postJson("/api/usage/parallel", buildJsonObject { put("n", to) })
+                n = to; failed = false; note = "Saved: up to $to at once, from now on."
+                onSaved()
+            } catch (ex: Exception) { failed = true; note = ex.message ?: "That could not be saved." }
+            busy = false
+        }
+    }
+    SectionTitle("Background work at once")
+    Panel(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = { save(n - 1) }, enabled = !busy && n > 1, shape = MaterialTheme.shapes.medium, modifier = Modifier.semantics { contentDescription = "Fewer at once" }) { Text("−") }
+                Text("$n", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { contentDescription = "$n at once" })
+                Button(onClick = { save(n + 1) }, enabled = !busy && n < pl.max, shape = MaterialTheme.shapes.medium, modifier = Modifier.semantics { contentDescription = "More at once" }) { Text("+") }
+                if (n == pl.default) Text("the default", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Gap(8.dp)
+            Text(
+                "How many scheduled jobs, tasks and project cards (with staff planning, reports and chat answers) run at the same time, 1 to ${pl.max}. Each is a whole agent at work, so more gets more done at once but takes more memory and spends faster. A project runs no more than this, whatever it is set to.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            note?.let { Gap(6.dp); Text(it, style = MaterialTheme.typography.bodySmall, color = if (failed) MaterialTheme.extra.bad else MaterialTheme.extra.ok) }
         }
     }
 }

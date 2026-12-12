@@ -122,9 +122,9 @@ func TestOnTickRunsAtEachLook(t *testing.T) {
 func TestStartTaskAndTheLimit(t *testing.T) {
 	s := newStore(t, utc("2026-10-20 10:00"))
 	var last error
-	for i := range maxTasksPerChat + 1 {
+	for i := range tasksPerChat(nil) + 1 {
 		_, last = StartTask(s, nil, Job{Name: "t", Prompt: "p", ChatID: 5, Gateway: "web", Agent: "Writer", Card: "k"})
-		if i < maxTasksPerChat && last != nil {
+		if i < tasksPerChat(nil) && last != nil {
 			t.Fatalf("task %d refused: %v", i, last)
 		}
 	}
@@ -138,11 +138,41 @@ func TestStartTaskAndTheLimit(t *testing.T) {
 		t.Fatal("an unrelated error was taken for busy")
 	}
 	jobs, _ := s.List()
-	if len(jobs) != maxTasksPerChat || jobs[0].Kind != KindTask || jobs[0].Agent != "Writer" || jobs[0].Card != "k" || jobs[0].TimeoutSec != defaultTaskMinutes*60 {
+	if len(jobs) != tasksPerChat(nil) || jobs[0].Kind != KindTask || jobs[0].Agent != "Writer" || jobs[0].Card != "k" || jobs[0].TimeoutSec != defaultTaskMinutes*60 {
 		t.Fatalf("jobs = %+v", jobs)
 	}
 	// Another chat has room of its own.
 	if _, err := StartTask(s, nil, Job{Name: "t", Prompt: "p", ChatID: 6, Gateway: "web"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The number of runs at once is read as it is now: raising it lets one that was waiting start.
+func TestTheLimitCanBeRaisedWhileRunning(t *testing.T) {
+	limit := 1
+	s := &Scheduler{Parallel: func() int { return limit }}
+	if !s.acquire(context.Background()) {
+		t.Fatal("the first run did not get its slot")
+	}
+	got := make(chan bool, 1)
+	go func() { got <- s.acquire(context.Background()) }()
+	select {
+	case <-got:
+		t.Fatal("a second run started past the limit")
+	case <-time.After(100 * time.Millisecond):
+	}
+	s.slotMu.Lock()
+	limit = 2
+	s.slotMu.Unlock()
+	select {
+	case ok := <-got:
+		if !ok {
+			t.Fatal("it was refused")
+		}
+	case <-time.After(7 * time.Second):
+		t.Fatal("a raised limit was not seen")
+	}
+	if s.Limit() != 2 || tasksPerChat(s) != 2 {
+		t.Fatalf("limit %d, tasks per chat %d", s.Limit(), tasksPerChat(s))
 	}
 }
