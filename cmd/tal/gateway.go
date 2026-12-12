@@ -279,24 +279,30 @@ func runGateway(c *cli) error {
 				return false
 			},
 			// A project's staff member works within its hours: its cards wait while it is paused or off.
-			Held: func(gw string, chatID int64, name string) bool {
+			Held: func(gw string, chatID int64, name string) string {
 				p, ok := c.rt.Projects().ByChat(gw, chatID)
 				if !ok {
-					return false
+					return ""
 				}
 				a, ok := agents.Member(p.ID, name)
-				return ok && (a.Paused || !p.HoursOf(a).Within(time.Now()))
+				if !ok {
+					return ""
+				}
+				return offDuty(a, p.HoursOf(a), time.Now())
 			},
 			// A project runs as many of its cards at once as it allows, and none while it is paused or past its budget.
-			Room: func(gw string, chatID int64) (int, bool) {
+			Room: func(gw string, chatID int64) (int, bool, string) {
 				p, ok := c.rt.Projects().ByChat(gw, chatID)
 				if !ok {
-					return 0, false
+					return 0, false, ""
 				}
-				if p.Status != project.Active || c.spend.ProjectPaused(p.ID) != nil {
-					return 0, true
+				if p.Status != project.Active {
+					return 0, true, fmt.Sprintf("the project is %s; set it active again to start its cards", p.Status)
 				}
-				return p.Running, true
+				if err := c.spend.ProjectPaused(p.ID); err != nil {
+					return 0, true, err.Error()
+				}
+				return p.Running, true, ""
 			}}
 		c.rt.SetKanban(board)
 	}
@@ -837,7 +843,8 @@ func runGateway(c *cli) error {
 		srv.Sources.Runs = webRunHooks(c.rt, runs, c.rt.Cron, func() *cron.Scheduler { return s.sched })
 		srv.Sources.Board = &web.BoardHooks{
 			Kick: func() { board.Sweep(s.name, s.sched) },
-			Stop: func(chatID int64, job string) bool { return s.sched != nil && s.sched.Cancel(s.name, chatID, job) },
+			Stop:  func(chatID int64, job string) bool { return s.sched != nil && s.sched.Cancel(s.name, chatID, job) },
+			Holds: func(chatID int64, cards []kanban.Card) map[string]string { return board.Holds(s.name, chatID, cards) },
 		}
 		srv.Sources.RetryTask = func(id string) error {
 			_, err := cron.RetryChatTask(c.rt.Cron, s.sched, s.name, web.ChatID, id)
@@ -1067,4 +1074,28 @@ func whatsAppMissing(cfg *config.Config, getenv func(string) string, webOn bool)
 		missing = append(missing, "the web app (TALARIA_WEB_PASSWORD), because Meta delivers messages by calling it on a public https address")
 	}
 	return missing
+}
+
+// offDuty says why a project's staff member does no card just now: it is paused, or outside its working hours (and
+// when they next start), or "" when it is at work.
+func offDuty(a persona.Agent, h persona.Hours, now time.Time) string {
+	if a.Paused {
+		return a.Name + " is paused; its cards start when you resume it"
+	}
+	if h.Within(now) {
+		return ""
+	}
+	next := h.Next(now)
+	if next.IsZero() {
+		return fmt.Sprintf("%s works %s, and its hours never start; change them on the Team tab", a.Name, h)
+	}
+	when := "at " + next.Format("15:04")
+	switch y, m, d := now.Date(); {
+	case next.Year() == y && next.Month() == m && next.Day() == d:
+	case next.Sub(time.Date(y, m, d, 0, 0, 0, 0, now.Location())) < 48*time.Hour:
+		when = "tomorrow " + when
+	default:
+		when = "on " + next.Format("Monday") + " " + when
+	}
+	return fmt.Sprintf("%s works %s, so it starts %s", a.Name, h, when)
 }

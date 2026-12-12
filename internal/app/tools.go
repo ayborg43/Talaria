@@ -126,6 +126,9 @@ func (rt *Runtime) baseTools(o AgentOptions, sessions *memory.Sessions, sessionI
 			Store: rt.cfg.Cards, Gateway: gw, ChatID: chat, Agents: agents,
 			Kick: func() { rt.kanban.Sweep(gw, ctl) },
 			Stop: func(job string) bool { return ctl != nil && ctl.Cancel(gw, chat, job) },
+			Holds: func(gw string, chat int64, cards []kanban.Card) map[string]string {
+				return rt.kanban.Holds(gw, chat, cards)
+			},
 			// Work that came from a card, or any other job, only reads the board: it cannot start more work. Nor can a
 			// chat without a scheduler (the command line): nothing there would ever start a card.
 			Create: !o.NoCron && ctl != nil,

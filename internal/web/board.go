@@ -16,6 +16,8 @@ type BoardHooks struct {
 	// Stop asks for a running card's task, in a chat (the web conversation's or a project's), to be cancelled, and
 	// says whether it was.
 	Stop func(chatID int64, job string) bool
+	// Holds says why a chat's Ready cards have not started (see kanban.Dispatcher.Holds). Nil says nothing of it.
+	Holds func(chatID int64, cards []kanban.Card) map[string]string
 }
 
 func (s *Server) boardOn() bool { return s.Cards != nil }
@@ -66,8 +68,12 @@ func (s *Server) boardState(chat int64) (map[string]any, error) {
 			cards[i].Result = s.Scrub(cards[i].Result)
 		}
 	}
+	holds := map[string]string{}
+	if s.Sources.Board != nil && s.Sources.Board.Holds != nil {
+		holds = s.Sources.Board.Holds(chat, cards)
+	}
 	return map[string]any{"available": true, "columns": kanban.Columns, "cards": cards, "agents": s.savedAgentNames(chat),
-		"main": kanban.Main, "max_cards": kanban.MaxCards, "max_after": kanban.MaxAfter, "waits": kanban.Waits(cards)}, nil
+		"main": kanban.Main, "max_cards": kanban.MaxCards, "max_after": kanban.MaxAfter, "waits": kanban.Waits(cards), "holds": holds}, nil
 }
 
 // boardGet is the board: every card in its column, and the agents a card can be given.

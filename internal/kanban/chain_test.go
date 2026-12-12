@@ -257,12 +257,16 @@ func mustList(t *testing.T, s *Store) []Card {
 func TestRoomHoldsAChatsCards(t *testing.T) {
 	r := newRig(t)
 	room := map[int64]int{1: 1}
-	r.d.Room = func(_ string, chat int64) (int, bool) { n, ok := room[chat]; return n, ok }
+	r.d.Room = func(_ string, chat int64) (int, bool, string) { n, ok := room[chat]; return n, ok, "the project is paused" }
 	a := mustAdd(t, r.cards, Card{Title: "a", Agent: Main, Column: Ready})
 	b := mustAdd(t, r.cards, Card{Title: "b", Agent: Main, Column: Ready})
 	r.d.Sweep("web", r.ctl)
 	if r.column(t, a.ID).Column != Running || r.column(t, b.ID).Column != Ready {
 		t.Fatal("a chat with room for one started more, or none")
+	}
+	board, _ := r.cards.List("web", 1)
+	if why := r.d.Holds("web", 1, board)[b.ID]; !strings.Contains(why, "1 of these cards are running") {
+		t.Fatalf("a card waiting for room was not said to: %q", why)
 	}
 	r.finish(t, a.ID, "ok", "done")
 	room[1] = 0 // paused, or past its budget
@@ -270,10 +274,39 @@ func TestRoomHoldsAChatsCards(t *testing.T) {
 	if r.column(t, b.ID).Column != Ready {
 		t.Fatal("a chat with no room started a card")
 	}
+	board, _ = r.cards.List("web", 1)
+	if why := r.d.Holds("web", 1, board)[b.ID]; why != "the project is paused" {
+		t.Fatalf("a card in a closed chat was not said to wait for it: %q", why)
+	}
 	room[1] = 1
 	r.d.Sweep("web", r.ctl)
 	if r.column(t, b.ID).Column != Running {
 		t.Fatal("the card did not start once there was room")
+	}
+}
+
+// A card whose agent is off for the day waits in Ready, says why, and starts once its agent is back.
+func TestACardWaitsWhileItsAgentIsOffAndSaysWhy(t *testing.T) {
+	r := newRig(t, "Kai")
+	off := "Kai works 09:00–17:00, every day, so it starts tomorrow at 09:00"
+	r.d.Held = func(_ string, _ int64, name string) string { return off }
+	c := mustAdd(t, r.cards, Card{Title: "menu copy", Agent: "Kai", Column: Ready})
+	r.d.Sweep("web", r.ctl)
+	board, _ := r.cards.List("web", 1)
+	if r.column(t, c.ID).Column != Ready || r.d.Holds("web", 1, board)[c.ID] != off {
+		t.Fatal("a card for an agent who is off started, or did not say why it waits")
+	}
+	reg := tool.NewRegistry()
+	RegisterTools(reg, Binding{Store: r.cards, Gateway: "web", ChatID: 1, Holds: r.d.Holds})
+	tl, _ := reg.Get("kanban_list")
+	out, err := tl.Run(context.Background(), json.RawMessage(`{}`))
+	if err != nil || !strings.Contains(out, "not started yet: "+off) || !strings.Contains(out, "needs no approval") {
+		t.Fatalf("the board told agents nothing of why it waits: %v\n%s", err, out)
+	}
+	off = ""
+	r.d.Sweep("web", r.ctl)
+	if r.column(t, c.ID).Column != Running {
+		t.Fatal("the card did not start once its agent was back")
 	}
 }
 

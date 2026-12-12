@@ -66,6 +66,19 @@ func (h Hours) Within(t time.Time) bool {
 	return working && !t.Before(start) && t.Before(end)
 }
 
+// Next is when the next working day after t starts: today's start, if it is still to come. Hours that never start
+// give the zero time.
+func (h Hours) Next(t time.Time) time.Time {
+	for i := 0; i <= 7; i++ {
+		y, m, d := t.Date()
+		start, _, working := h.Day(time.Date(y, m, d+i, 12, 0, 0, 0, t.Location()))
+		if working && start.After(t) {
+			return start
+		}
+	}
+	return time.Time{}
+}
+
 // String is how they read: "09:00–17:00, every day" or "…, weekdays".
 func (h Hours) String() string {
 	days := "every day"

@@ -22,14 +22,69 @@ type Dispatcher struct {
 	// own staff). It is asked at each start, so one removed in the app stops its cards rather than quietly running
 	// them as something else.
 	Known func(gateway string, chatID int64, name string) bool
-	// Held says an agent is paused: its cards stay Ready until it is resumed. Nil holds none.
-	Held func(gateway string, chatID int64, name string) bool
-	// Room says how many of a chat's cards may run at once, for a chat that sets its own number (a project, which
-	// may also be paused or past its budget: 0). Nil, or false, leaves only the usual limit of tasks per chat.
-	Room func(gateway string, chatID int64) (int, bool)
+	// Held says why an agent's cards wait in Ready (it is paused, or outside its working hours), or "" when they
+	// need not. Nil holds none.
+	Held func(gateway string, chatID int64, name string) string
+	// Room says how many of a chat's cards may run at once, for a chat that sets its own number (a project), and,
+	// when that is none (the project is paused or past its budget), why. Nil, or false, leaves only the usual limit
+	// of tasks per chat.
+	Room func(gateway string, chatID int64) (int, bool, string)
 	Logf func(format string, args ...any)
 
-	mu sync.Mutex
+	mu   sync.Mutex
+	full map[int64]time.Time // chats whose tasks were all taken at the last try, and when: what else is running there holds their cards
+}
+
+// fullFor is how long a chat found full is said to be full, when nothing has been tried since.
+const fullFor = 3 * time.Minute
+
+// Holds says, for each Ready card of one chat's board that has someone to do it, why it has not started, when
+// something other than the cards it runs after holds it (Waits tells those): its agent is paused or off for the
+// day, the project is paused or past its budget, or as much as may run there is running. A card that is missing
+// from it starts at the scheduler's next look. cards is the whole board, which says what is running.
+func (d *Dispatcher) Holds(gateway string, chatID int64, cards []Card) map[string]string {
+	out := map[string]string{}
+	if d == nil {
+		return out
+	}
+	running := 0
+	for _, c := range cards {
+		if c.Column == Running {
+			running++
+		}
+	}
+	room, roomed, closed := 0, false, ""
+	if d.Room != nil {
+		room, roomed, closed = d.Room(gateway, chatID)
+	}
+	d.mu.Lock()
+	busy := !d.full[chatID].IsZero() && time.Since(d.full[chatID]) < fullFor
+	d.mu.Unlock()
+	for _, c := range cards {
+		if c.Column != Ready || c.Agent == "" {
+			continue
+		}
+		why := ""
+		if c.Agent != Main && d.Held != nil {
+			why = d.Held(gateway, chatID, c.Agent)
+		}
+		switch {
+		case why != "":
+		case roomed && room <= 0:
+			why = closed
+			if why == "" {
+				why = "nothing on this board may run just now"
+			}
+		case roomed && running >= room:
+			why = fmt.Sprintf("%d of these cards are running, the most allowed at once; it starts when one finishes", running)
+		case busy:
+			why = "other work here (planning, a report, a chat answer or another task) has taken every place for a task; it starts when one finishes"
+		}
+		if why != "" {
+			out[c.ID] = why
+		}
+	}
+	return out
 }
 
 func (d *Dispatcher) logf(format string, args ...any) {
@@ -99,7 +154,7 @@ func (d *Dispatcher) Sweep(gateway string, ctl cron.Control) {
 			continue
 		}
 		if d.Room != nil {
-			if room, ok := d.Room(gateway, c.ChatID); ok && running[c.ChatID] >= room {
+			if room, ok, _ := d.Room(gateway, c.ChatID); ok && running[c.ChatID] >= room {
 				full[c.ChatID] = true // it stays Ready: paused, out of budget, or as many running as it allows
 				continue
 			}
@@ -108,8 +163,8 @@ func (d *Dispatcher) Sweep(gateway string, ctl cron.Control) {
 			d.Cards.Settle(c.ID, StatusFailed, fmt.Sprintf("There is no saved agent called %q any more. Pick another one and move the card to Ready again.", c.Agent))
 			continue
 		}
-		if c.Agent != Main && d.Held != nil && d.Held(gateway, c.ChatID, c.Agent) {
-			continue // its agent is paused: it waits in Ready
+		if c.Agent != Main && d.Held != nil && d.Held(gateway, c.ChatID, c.Agent) != "" {
+			continue // its agent is paused or off for the day: it waits in Ready
 		}
 		if len(c.After) > 0 {
 			board, ok := boards[c.ChatID]
@@ -145,9 +200,14 @@ func (d *Dispatcher) Sweep(gateway string, ctl cron.Control) {
 				d.logf("kanban: %v", err)
 			}
 			running[c.ChatID]++
+			delete(d.full, c.ChatID)
 		case cron.IsBusy(err):
 			d.Cards.Unclaim(claimed.ID)
 			full[c.ChatID] = true
+			if d.full == nil {
+				d.full = map[int64]time.Time{}
+			}
+			d.full[c.ChatID] = time.Now()
 		default:
 			d.Cards.Settle(claimed.ID, StatusFailed, "It could not be started: "+err.Error())
 		}

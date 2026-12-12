@@ -2602,7 +2602,7 @@ function paneSpeak() {
 // to Ready starts it as a background task (when it has an agent); it sits in Running while the task works and lands in
 // Review with what the task reported. Nothing starts by itself: only you, or the agent with your OK, move a card to Ready.
 // draft is what is typed in the add box, kept across redraws: the screen refreshes itself while work is going on.
-const BOARD = { on: false, project: '', cards: [], agents: [], waits: {}, maxAfter: 5, columns: ['backlog', 'ready', 'running', 'review', 'done'], main: 'main', draft: { title: '', agent: '' } };
+const BOARD = { on: false, project: '', cards: [], agents: [], waits: {}, holds: {}, maxAfter: 5, columns: ['backlog', 'ready', 'running', 'review', 'done'], main: 'main', draft: { title: '', agent: '' } };
 const BOARD_NAMES = { backlog: 'Backlog', ready: 'Ready', running: 'Running', review: 'Review', done: 'Done' };
 const BOARD_NOTE = {
   backlog: 'Ideas and to-dos. Nothing here does anything yet.',
@@ -2612,14 +2612,14 @@ const BOARD_NOTE = {
   done: 'Looked at and closed.',
 };
 function boardTake(d) {
-  BOARD.on = !!d.available; BOARD.cards = d.cards || []; BOARD.agents = d.agents || []; BOARD.waits = d.waits || {};
+  BOARD.on = !!d.available; BOARD.cards = d.cards || []; BOARD.agents = d.agents || []; BOARD.waits = d.waits || {}; BOARD.holds = d.holds || {};
   if (d.max_after) BOARD.maxAfter = d.max_after;
   if (d.columns) BOARD.columns = d.columns;
   if (d.main) BOARD.main = d.main;
 }
 // The board shown is the web conversation's own (project '') or a project's.
 function boardURL(project) { return '/api/board' + (project ? '?project=' + encodeURIComponent(project) : ''); }
-function useBoard(project) { if (BOARD.project !== project) { BOARD.project = project; BOARD.cards = []; BOARD.waits = {}; } }
+function useBoard(project) { if (BOARD.project !== project) { BOARD.project = project; BOARD.cards = []; BOARD.waits = {}; BOARD.holds = {}; } }
 function boardShown() { return BOARD.project ? S.tab === 'projects' && S.sub === BOARD.project : S.tab === 'agents' && S.tasksView === 'board'; }
 async function loadBoard() {
   const project = BOARD.project;
@@ -2683,7 +2683,7 @@ function boardCard(c) {
   }
   if (c.column === 'done') acts.push(btn('Run again', () => boardAct({ action: 'move', id: c.id, column: 'ready' }, 'Started again.')));
   const waits = BOARD.waits[c.id] || [];
-  const note = c.column === 'ready' && !c.agent ? 'Waiting for you to pick who does it.' : c.column === 'ready' && waits.length ? 'Waits for ' + waits.map((t) => '“' + boardLine(t, 40) + '”').join(', ') + ' to finish.' : c.column === 'running' ? 'Working…' : (c.column === 'review' || c.column === 'done') && c.result ? boardLine(c.result, 160) : '';
+  const note = c.column === 'ready' && !c.agent ? 'Waiting for you to pick who does it.' : c.column === 'ready' && waits.length ? 'Waits for ' + waits.map((t) => '“' + boardLine(t, 40) + '”').join(', ') + ' to finish.' : c.column === 'ready' && BOARD.holds[c.id] ? 'Not started: ' + BOARD.holds[c.id] + '.' : c.column === 'running' ? 'Working…' : (c.column === 'review' || c.column === 'done') && c.result ? boardLine(c.result, 160) : '';
   return h('div', { class: 'kcard ' + c.column + (c.status === 'failed' ? ' failed' : '') },
     h('button', { type: 'button', class: 'ktitle', title: 'Open', onclick: () => openCardForm(c) }, c.title),
     h('div', { class: 'kchips' }, chips),

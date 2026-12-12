@@ -31,6 +31,10 @@ type Binding struct {
 	// ProjectNames lists the projects Projects can find, for the tools' help.
 	ProjectNames func() []string
 
+	// Holds says why a board's Ready cards have not started (see Dispatcher.Holds), for any board these tools reach.
+	// Nil says nothing of it.
+	Holds func(gateway string, chatID int64, cards []Card) map[string]string
+
 	// Card is the card the agent is doing, when it is a card's task on this board: it is given card_handoff, to pass
 	// follow-up work to another agent. "" offers none.
 	Card string
@@ -132,7 +136,7 @@ func (b Binding) on(raw json.RawMessage) (Binding, error) {
 	}
 	staff := t.Agents
 	return Binding{Store: b.Store, Gateway: t.Gateway, ChatID: t.ChatID, Agents: func() []string { return staff },
-		Kick: t.Kick, Stop: t.Stop, Create: b.Create, project: t.Name}, nil
+		Kick: t.Kick, Stop: t.Stop, Create: b.Create, Holds: b.Holds, project: t.Name}, nil
 }
 
 // validAgent is ValidAgent, saying which board the names come from.
@@ -431,6 +435,10 @@ func (b Binding) list(_ context.Context, raw json.RawMessage) (string, error) {
 		return "", err
 	}
 	waits := Waits(cards)
+	holds := map[string]string{}
+	if b.Holds != nil {
+		holds = b.Holds(b.Gateway, b.ChatID, cards)
+	}
 	want := strings.ToLower(strings.TrimSpace(a.Column))
 	if want != "" && !slices.Contains(Columns, want) {
 		return "", fmt.Errorf("there is no column %q: use one of %s", want, strings.Join(Columns, ", "))
@@ -452,6 +460,9 @@ func (b Binding) list(_ context.Context, raw json.RawMessage) (string, error) {
 			out.WriteString("  " + Line(c) + "\n")
 			if w := waits[c.ID]; len(w) > 0 {
 				out.WriteString("    waiting for: " + oneLine(strings.Join(w, "; "), 200) + "\n")
+			}
+			if why := holds[c.ID]; why != "" {
+				out.WriteString("    not started yet: " + oneLine(why, 240) + ". It needs no approval: it starts by itself once this changes\n")
 			}
 			if c.Body != "" && col != Done {
 				out.WriteString("    " + oneLine(c.Body, 200) + "\n")

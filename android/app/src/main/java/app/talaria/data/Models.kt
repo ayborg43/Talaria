@@ -169,6 +169,8 @@ data class BoardDto(
     val agents: List<String> = emptyList(), val main: String = "main", val card: String = "",
     /** For each Ready card held back by cards it runs after, their titles. */
     val waits: Map<String, List<String>> = emptyMap(), val max_after: Int = 5,
+    /** For each Ready card held back by something else (its agent off for the day, the project paused or full), why. */
+    val holds: Map<String, String> = emptyMap(),
 )
 
 /** A project: work kept apart, with its own brief, board, folder and daily budget, and how its day is going. */

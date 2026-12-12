@@ -192,7 +192,9 @@ func (w Workday) ChatPrompt() (prompt, written string) {
 		b.WriteString("The project's work today:\n" + strings.Join(work, "\n") + "\n\n")
 	}
 	if len(mine) > 0 {
-		b.WriteString("Your cards on the board that are not done:\n" + strings.Join(mine, "\n") + "\n\n")
+		b.WriteString("Your cards on the board that are not done:\n" + strings.Join(mine, "\n") + "\n" +
+			"A card in Ready needs nobody's approval: it starts by itself as a task while you are at work (" + w.Project.HoursOf(w.Agent).String() +
+			") and the project has room. The board says why one has not started.\n\n")
 	}
 	written = strings.TrimSpace(b.String())
 	if len(asked) == 0 {

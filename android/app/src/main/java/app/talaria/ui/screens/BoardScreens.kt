@@ -135,7 +135,7 @@ internal fun BoardTab(repo: Repo, onWatch: (String) -> Unit, onOpenCard: (CardDt
                             Text(columnNotes[col].orEmpty(), Modifier.padding(horizontal = 4.dp, vertical = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else items(cards, key = { it.id }) { c ->
                             CardRow(
-                                c, b.main, b.waits[c.id].orEmpty(), b.cards.filter { it.id in c.after }.map { it.title }, onOpen = { onOpenCard(c) },
+                                c, b.main, b.waits[c.id].orEmpty(), b.holds[c.id].orEmpty(), b.cards.filter { it.id in c.after }.map { it.title }, onOpen = { onOpenCard(c) },
                                 onStart = { if (c.agent.isBlank()) onOpenCard(c) else move(c, "ready", "Started: it runs as a background task.") },
                                 onBack = { move(c, "backlog") },
                                 onStop = { act(buildJsonObject { put("action", "stop"); put("id", c.id) }, "Stopping it.") },
@@ -156,7 +156,7 @@ internal fun BoardTab(repo: Repo, onWatch: (String) -> Unit, onOpenCard: (CardDt
 
 @Composable
 private fun CardRow(
-    c: CardDto, main: String, waits: List<String>, before: List<String>, onOpen: () -> Unit, onStart: () -> Unit, onBack: () -> Unit, onStop: () -> Unit, onWatch: () -> Unit, onDone: () -> Unit, onAgain: () -> Unit,
+    c: CardDto, main: String, waits: List<String>, held: String, before: List<String>, onOpen: () -> Unit, onStart: () -> Unit, onBack: () -> Unit, onStop: () -> Unit, onWatch: () -> Unit, onDone: () -> Unit, onAgain: () -> Unit,
 ) {
     val running = c.column == "running"
     Panel(
@@ -180,6 +180,7 @@ private fun CardRow(
             val line = when {
                 c.column == "ready" && c.agent.isBlank() -> "Waiting for you to pick who does it."
                 c.column == "ready" && waits.isNotEmpty() -> "Waits for " + waits.joinToString(", ") { "“$it”" } + " to finish."
+                c.column == "ready" && held.isNotBlank() -> "Not started: $held."
                 running -> "Working…"
                 (c.column == "review" || c.column == "done") && c.result.isNotBlank() -> c.result.replace(Regex("\\s+"), " ").trim()
                 else -> ""
