@@ -60,6 +60,8 @@ type Staffing struct {
 	// Kick starts allowed requests and waiting work as soon as there is room, instead of at the next look. Nil: the
 	// next look.
 	Kick func()
+	// Parallel is how much background work runs at once on the whole server, which no project goes past. Nil: not known.
+	Parallel func() int
 }
 
 func (st *Staffing) models() []Model {

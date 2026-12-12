@@ -389,6 +389,7 @@ func runGateway(c *cli) error {
 		open: func(p project.Project) bool { return c.spend.ProjectPaused(p.ID) == nil }}
 	if staffing != nil {
 		staffing.Kick = func() { go days.poke() } // a request allowed from a chat runs as soon as there is room
+		staffing.Parallel = c.cfg.Parallel
 	}
 	// Every service by name, for an answer a project's staff member owes a chat on another service.
 	var servicesMu sync.Mutex

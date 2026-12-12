@@ -37,6 +37,9 @@ func RegisterTools(r *tool.Registry, s *Store, create bool, staffing *Staffing) 
 		},
 	})
 	registerRequests(r, s, create, staffing)
+	if create {
+		registerUpdate(r, s, staffing)
+	}
 	if staffing != nil && staffing.Agents != nil {
 		registerTeam(r, s, staffing, create)
 	}
@@ -47,7 +50,7 @@ func RegisterTools(r *tool.Registry, s *Store, create bool, staffing *Staffing) 
 		Name: "project_create",
 		Description: "Make a project: a piece of work the user keeps apart from the rest (such as one startup), with its own brief, board of cards, folder for files and daily spending limit. " +
 			"Use it only when the user asks for a project. The brief should say what the project is, its goals and what is off-limits, in the user's own terms; it is given to every task that works on the project. " +
-			"spend_per_day is required: ask the user for it if they have not said. You are asked first. The user changes, pauses or removes projects in the app. " +
+			"spend_per_day is required: ask the user for it if they have not said. You are asked first. Change one later with project_update; archiving or removing one is done in the app. " +
 			"When the project is one of these kinds, give template and write the brief by filling in the template's brief: " + templateList() + " " +
 			"Leave the template out and its brief is refused; fill every [square bracket] from what the user said, and ask them for what they have not said rather than guessing.",
 		Schema: json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{
