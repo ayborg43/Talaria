@@ -257,3 +257,65 @@ func (a Action) Describe() string {
 	}
 	return a.Tool + ": " + s
 }
+
+// Waiting are a project's requests that wait for the person, oldest first.
+func (s *Store) Waiting(project string) ([]Action, error) {
+	all, err := s.Actions(project)
+	var out []Action
+	for _, a := range all {
+		if a.Status == ActionPending {
+			out = append(out, a)
+		}
+	}
+	return out, err
+}
+
+// Decide allows or refuses a request that waits, writes it in the journal, and, when it is refused, tells the staff
+// member why. edited is a post's words as the person changed them before allowing it ("" when not changed): the
+// request must already have been amended to them. An allowed request is run when there is room.
+func (s *Store) Decide(project string, id int64, allow bool, why, edited string) (Action, error) {
+	act, err := s.ActionOf(project, id)
+	if err != nil {
+		return act, err
+	}
+	to := ActionAllowed
+	if !allow {
+		to = ActionRefused
+	}
+	if ok, err := s.Settle(project, id, ActionPending, to, ""); err != nil {
+		return act, err
+	} else if !ok {
+		return act, errors.New("that request no longer waits: it was answered already or let go")
+	}
+	act.Status = to
+	why = strings.TrimSpace(why)
+	switch {
+	case allow && edited != "":
+		s.Log(project, act.Agent, "you", EntryAction, "Allowed, with your changes: "+act.Describe())
+		s.Instruct(project, []string{act.Agent}, false, "The person changed your post before allowing it. It goes out as they wrote it:\n"+edited)
+	case allow:
+		s.Log(project, act.Agent, "you", EntryAction, "Allowed: "+act.Describe())
+	default:
+		text := "Not allowed: " + act.Describe()
+		tell := "The person did not allow your request, so it will not be done: " + act.Describe() + "\nDo not look for another way to do the same thing."
+		if why != "" {
+			text += "\nWhy: " + why
+			tell += "\nWhy: " + why
+		}
+		s.Log(project, act.Agent, "you", EntryAction, text)
+		s.Instruct(project, []string{act.Agent}, false, tell)
+	}
+	return act, nil
+}
+
+// WaitingLine is a waiting request in a line or two, for a chat: its number, who asked, what it does and why.
+func (a Action) WaitingLine() string {
+	line := fmt.Sprintf("#%d · %s · %s · asked %s", a.ID, a.Who, a.Describe(), a.At.Format("Jan 2 15:04"))
+	if w := strings.Join(strings.Fields(a.Why), " "); w != "" {
+		line += "\n  why: " + w
+	}
+	if a.Flagged {
+		line += "\n  (asked after reading something from outside: check it is what you want)"
+	}
+	return line
+}

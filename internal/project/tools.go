@@ -36,6 +36,7 @@ func RegisterTools(r *tool.Registry, s *Store, create bool, staffing *Staffing) 
 			return strings.Join(lines, "\n"), nil
 		},
 	})
+	registerRequests(r, s, create, staffing)
 	if staffing != nil && staffing.Agents != nil {
 		registerTeam(r, s, staffing, create)
 	}

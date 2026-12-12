@@ -387,6 +387,9 @@ func runGateway(c *cli) error {
 	routines := &routine.Store{Path: filepath.Join(c.home, "routines.json")}
 	days := &workday{projects: c.rt.Projects(), agents: agents, jobs: c.rt.Cron, logf: func(f string, a ...any) { c.log.Warn(fmt.Sprintf(f, a...)) },
 		open: func(p project.Project) bool { return c.spend.ProjectPaused(p.ID) == nil }}
+	if staffing != nil {
+		staffing.Kick = func() { go days.poke() } // a request allowed from a chat runs as soon as there is room
+	}
 	// Every service by name, for an answer a project's staff member owes a chat on another service.
 	var servicesMu sync.Mutex
 	byName := map[string]*service{}

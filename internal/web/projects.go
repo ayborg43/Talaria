@@ -577,13 +577,10 @@ func (s *Server) teamPost(w http.ResponseWriter, r *http.Request, p project.Proj
 			fail(w, http.StatusNotFound, err.Error())
 			return
 		}
-		to := project.ActionAllowed
-		if action == "refuse_action" {
-			to = project.ActionRefused
-		}
+		allow := action == "allow_action"
 		// A post may be edited before it is allowed: it then goes out as the person wrote it, and the staff member is told.
 		edited := ""
-		if text := strings.TrimSpace(in.Text); to == project.ActionAllowed && act.Tool == "social_post" && text != "" && text != strings.TrimSpace(social.TextOf(act.Args)) {
+		if text := strings.TrimSpace(in.Text); allow && act.Tool == "social_post" && text != "" && text != strings.TrimSpace(social.TextOf(act.Args)) {
 			args, shown, err := social.Edited(act.Args, text)
 			if err != nil {
 				fail(w, http.StatusBadRequest, err.Error())
@@ -595,30 +592,13 @@ func (s *Server) teamPost(w http.ResponseWriter, r *http.Request, p project.Proj
 			}
 			act.Args, act.Shown, edited = args, shown, text
 		}
-		if ok, err := s.Projects.Settle(p.ID, act.ID, project.ActionPending, to, ""); err != nil || !ok {
-			fail(w, http.StatusConflict, "that request no longer waits: it was answered already or let go")
+		if _, err := s.Projects.Decide(p.ID, act.ID, allow, in.Why, edited); err != nil {
+			fail(w, http.StatusConflict, err.Error())
 			return
 		}
-		if to == project.ActionAllowed {
-			if edited != "" {
-				s.Projects.Log(p.ID, act.Agent, "you", project.EntryAction, "Allowed, with your changes: "+act.Describe())
-				s.Projects.Instruct(p.ID, []string{act.Agent}, false, "The person changed your post before allowing it. It goes out as they wrote it:\n"+edited)
-			} else {
-				s.Projects.Log(p.ID, act.Agent, "you", project.EntryAction, "Allowed: "+act.Describe())
-			}
-			if s.ProjectsKick != nil {
-				s.ProjectsKick()
-			}
-			break
+		if allow && s.ProjectsKick != nil {
+			s.ProjectsKick()
 		}
-		text := "Not allowed: " + act.Describe()
-		tell := "The person did not allow your request, so it will not be done: " + act.Describe() + "\nDo not look for another way to do the same thing."
-		if why := strings.TrimSpace(in.Why); why != "" {
-			text += "\nWhy: " + why
-			tell += "\nWhy: " + why
-		}
-		s.Projects.Log(p.ID, act.Agent, "you", project.EntryAction, text)
-		s.Projects.Instruct(p.ID, []string{act.Agent}, false, tell)
 	case "chat":
 		to := strings.TrimSpace(in.Agent)
 		if to != "" {

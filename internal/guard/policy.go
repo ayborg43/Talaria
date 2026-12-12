@@ -55,7 +55,7 @@ var knownTools = map[string]bool{
 	"goal_create": true, "goal_get": true, "goal_list": true, "goal_update": true,
 	"idea_accept": true, "idea_add": true, "idea_dismiss": true, "idea_edit": true, "idea_list": true,
 	"kanban_add": true, "kanban_list": true, "kanban_move": true, "kanban_remove": true,
-	"project_list": true, "project_create": true, "project_team": true, "project_staff": true, "plan_set": true, "plan_add": true, "report_write": true, "note_mine": true, "note_project": true, "card_handoff": true,
+	"project_list": true, "project_create": true, "project_team": true, "project_staff": true, "project_requests": true, "project_request_answer": true, "plan_set": true, "plan_add": true, "report_write": true, "note_mine": true, "note_project": true, "card_handoff": true,
 	"list_dir": true, "memory": true, "read_file": true, "routine_suggest_fix": true, "session_search": true,
 	"shell":        true,
 	"skill_delete": true, "skill_list": true, "skill_save": true, "skill_view": true,

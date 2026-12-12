@@ -57,6 +57,9 @@ type Staffing struct {
 	// Ask puts one question to the model for a proposal, its cost counted to the project. Nil: the page cannot
 	// propose, though the chat can.
 	Ask func(ctx context.Context, p Project, prompt string) (string, error)
+	// Kick starts allowed requests and waiting work as soon as there is room, instead of at the next look. Nil: the
+	// next look.
+	Kick func()
 }
 
 func (st *Staffing) models() []Model {
