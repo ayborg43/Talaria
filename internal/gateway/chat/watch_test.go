@@ -100,3 +100,31 @@ func TestACommandIsNotARun(t *testing.T) {
 		t.Fatal("a command made the page think the agent was working")
 	}
 }
+
+// A message for a project's staff ("@Kai …") is passed on and answered at once, without the agent; one the hook
+// does not take is the agent's.
+func TestAMentionIsPassedOnWithoutTheAgent(t *testing.T) {
+	svc := &watcher{fakeService: newFakeService(4000, false)}
+	built := 0
+	e := &Engine{T: svc, Allowed: map[int64]bool{1: true}, Logf: func(string, ...any) {},
+		NewAgent: func(int64, func(string, string) bool) *agent.Agent {
+			built++
+			return &agent.Agent{Provider: toolThenAnswer{}, Model: "m", Tools: tool.NewRegistry()}
+		},
+		Mention: func(chatID int64, text string) (string, bool) {
+			if strings.HasPrefix(text, "@Kai ") {
+				return "Sent to Kai (Chopdesk).", true
+			}
+			return "", false
+		}}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); e.Wait(time.Second) })
+	e.Start(ctx)
+	e.Incoming(1, 1, "@Kai how is it going?")
+	waitFor(t, "the mention's reply", func() bool { return strings.Contains(strings.Join(svc.lines(), "\n"), "Sent to Kai (Chopdesk).") })
+	if built != 0 || strings.Contains(strings.Join(svc.lines(), "\n"), "run start") {
+		t.Fatal("a message for staff was given to the agent")
+	}
+	e.Incoming(1, 1, "@Nobody hello")
+	waitFor(t, "the agent", func() bool { return strings.Contains(strings.Join(svc.lines(), "\n"), "run start") })
+}

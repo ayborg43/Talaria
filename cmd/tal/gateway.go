@@ -387,6 +387,23 @@ func runGateway(c *cli) error {
 	routines := &routine.Store{Path: filepath.Join(c.home, "routines.json")}
 	days := &workday{projects: c.rt.Projects(), agents: agents, jobs: c.rt.Cron, logf: func(f string, a ...any) { c.log.Warn(fmt.Sprintf(f, a...)) },
 		open: func(p project.Project) bool { return c.spend.ProjectPaused(p.ID) == nil }}
+	// Every service by name, for an answer a project's staff member owes a chat on another service.
+	var servicesMu sync.Mutex
+	byName := map[string]*service{}
+	relay := func(o project.Origin, text string) {
+		servicesMu.Lock()
+		to := byName[o.Gateway]
+		servicesMu.Unlock()
+		if to != nil && to.send != nil && to.allowed[o.ChatID] {
+			to.send(context.Background(), o.ChatID, text)
+		}
+	}
+	// "@Kai …" in any chat goes to that staff member, in its project's chat; its answer comes back to that chat.
+	mention := func(s *service) func(chatID int64, text string) (string, bool) {
+		return func(chatID int64, text string) (string, bool) {
+			return mentionStaff(c.rt.Projects(), agents, s.name, chatID, text, func() { go days.poke() })
+		}
+	}
 	var projectNotice func(title, body, path string) // set once the web app's notices exist
 	var urgentNotice func(title, body, path string)  // the same, never kept quiet: a sign-in code lasts minutes
 	attach := func(s *service, logf func(string, ...any)) (map[string]chat.Command, func(int64), func(int64) int) {
@@ -395,7 +412,10 @@ func runGateway(c *cli) error {
 		if s.markdown {
 			note, taskText = cronNoteMarkdown, taskNoteMarkdown
 		}
-		runner := &jobRunner{rt: c.rt, backends: backends, envs: s.envs, allowed: s.allowed, note: note, taskNote: taskText, goals: c.rt.Goals(), yolo: c.yolo, sink: s.sink, runs: runs, routines: routines,
+		servicesMu.Lock()
+		byName[s.name] = s
+		servicesMu.Unlock()
+		runner := &jobRunner{relay: relay, rt: c.rt, backends: backends, envs: s.envs, allowed: s.allowed, note: note, taskNote: taskText, goals: c.rt.Goals(), yolo: c.yolo, sink: s.sink, runs: runs, routines: routines,
 			routine: c.cfg.RoutineProfileName, agents: agents, digest: digestSrc, spend: c.spend}
 		runner.kick = func() { board.Sweep(s.name, s.sched) }
 		runner.notify = func(title, body, path string) {
@@ -522,6 +542,7 @@ func runGateway(c *cli) error {
 		g.NewAgent = newAgent(s, telegramNote, g.Selection)
 		s.run, s.send, s.selection = g.Run, g.Send, g.Selection
 		g.Commands, g.OnUserMessage, g.StopBackground = attach(s, logf)
+		g.Mention = mention(s)
 		services = append(services, s)
 	}
 
@@ -571,6 +592,7 @@ func runGateway(c *cli) error {
 		g.NewAgent = newAgent(s, discordNote, g.Selection)
 		s.run, s.send, s.selection = g.Run, g.Send, g.Selection
 		g.Commands, g.OnUserMessage, g.StopBackground = attach(s, logf)
+		g.Mention = mention(s)
 		services = append(services, s)
 	}
 
@@ -619,6 +641,7 @@ func runGateway(c *cli) error {
 		g.NewAgent = newAgent(s, slackNote, g.Selection)
 		s.run, s.send, s.selection = g.Run, g.Send, g.Selection
 		g.Commands, g.OnUserMessage, g.StopBackground = attach(s, logf)
+		g.Mention = mention(s)
 		services = append(services, s)
 	}
 
@@ -670,6 +693,7 @@ func runGateway(c *cli) error {
 		g.NewAgent = newAgent(s, whatsappNote, g.Selection)
 		s.run, s.send, s.selection = g.Run, g.Send, g.Selection
 		g.Commands, g.OnUserMessage, g.StopBackground = attach(s, logf)
+		g.Mention = mention(s)
 		waHandler = g.Handler()
 		services = append(services, s)
 	}
@@ -717,6 +741,7 @@ func runGateway(c *cli) error {
 		g.NewAgent = newAgent(s, teamsNote, g.Selection)
 		s.run, s.send, s.selection = g.Run, g.Send, g.Selection
 		g.Commands, g.OnUserMessage, g.StopBackground = attach(s, logf)
+		g.Mention = mention(s)
 		tmHandler = g.Handler()
 		services = append(services, s)
 	}
@@ -755,6 +780,7 @@ func runGateway(c *cli) error {
 		eng.RouterSettings, eng.Learn = router.Get, learn
 		eng.NewAgent = newAgent(s, webNote, eng.Selection)
 		eng.Commands, eng.OnUserMessage, eng.StopBackground = attach(s, logf)
+		eng.Mention = mention(s)
 		zone, _ := calendarZone(c.cfg, c.getenv)
 		model := c.res.Model
 		srv := &web.Server{
@@ -842,7 +868,7 @@ func runGateway(c *cli) error {
 		srv.Sources.Routines = webRoutineHooks(c.rt, routines, c.rt.Cron, zone, func() *cron.Scheduler { return s.sched })
 		srv.Sources.Runs = webRunHooks(c.rt, runs, c.rt.Cron, func() *cron.Scheduler { return s.sched })
 		srv.Sources.Board = &web.BoardHooks{
-			Kick: func() { board.Sweep(s.name, s.sched) },
+			Kick:  func() { board.Sweep(s.name, s.sched) },
 			Stop:  func(chatID int64, job string) bool { return s.sched != nil && s.sched.Cancel(s.name, chatID, job) },
 			Holds: func(chatID int64, cards []kanban.Card) map[string]string { return board.Holds(s.name, chatID, cards) },
 		}

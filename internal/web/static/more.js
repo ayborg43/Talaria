@@ -1587,7 +1587,7 @@ function openRoutine(id) {
 const AG = { available: false, agents: [], profiles: [], default_profile: '', colors: [], scope_groups: [] };
 async function loadPersonas() {
   AG.loaded = true;
-  try { const d = await api('/api/personas'); Object.assign(AG, { available: !!d.available, agents: d.agents || [], profiles: d.profiles || [], default_profile: d.default_profile || '', colors: d.colors || CHAN_COLORS, scope_groups: d.scope_groups || [] }); }
+  try { const d = await api('/api/personas'); Object.assign(AG, { available: !!d.available, agents: d.agents || [], staff: d.staff || [], profiles: d.profiles || [], default_profile: d.default_profile || '', colors: d.colors || CHAN_COLORS, scope_groups: d.scope_groups || [] }); }
   catch (e) { if (e instanceof AuthError) return; }
 }
 function agentTrackLine(a) {
@@ -1686,11 +1686,15 @@ function mentionHints() {
   const m = /^@([^\n]*)$/.exec(v);
   const typed = m ? m[1].toLowerCase() : null;
   const fits = typed === null || !AG.available ? [] : AG.agents.filter((a) => a.name.toLowerCase().startsWith(typed) && !(typed.length > a.name.length)).slice(0, 8);
-  if (!fits.length || (fits.length === 1 && typed === fits[0].name.toLowerCase() + ' ')) { bar.hidden = true; bar.replaceChildren(); return; }
+  // A project's staff member too: what you write goes to them, in their project's chat, and their answer comes back here.
+  const staff = typed === null ? [] : (AG.staff || []).filter((a) => a.write.slice(1).toLowerCase().startsWith(typed) || a.name.toLowerCase().startsWith(typed)).filter((a) => typed.length <= a.write.length - 1).slice(0, 8);
+  const done = (w) => typed === w.toLowerCase() + ' ';
+  if ((!fits.length && !staff.length) || fits.concat(staff).some((a) => done(a.write ? a.write.slice(1) : a.name))) { bar.hidden = true; bar.replaceChildren(); return; }
+  const pick = (w) => { input.value = w + ' '; bar.hidden = true; input.dispatchEvent(new Event('input')); input.focus(); };
   bar.hidden = false;
-  bar.replaceChildren(...fits.map((a) => h('button', { type: 'button', class: 'chip', text: (a.icon ? a.icon + ' ' : '') + '@' + a.name, onclick: () => {
-    input.value = '@' + a.name + ' '; bar.hidden = true; input.dispatchEvent(new Event('input')); input.focus();
-  } })));
+  bar.replaceChildren(...fits.map((a) => h('button', { type: 'button', class: 'chip', text: (a.icon ? a.icon + ' ' : '') + '@' + a.name, onclick: () => pick('@' + a.name) })),
+    ...staff.map((a) => h('button', { type: 'button', class: 'chip staff', title: 'Writes to ' + a.name + ' in ' + a.project_name + '; the answer comes back here', onclick: () => pick(a.write) },
+      agentFace(a.id, a.name, 18), h('span', { text: a.write }), h('small', { text: a.project_name }))));
 }
 
 async function chatWithAgent(a) {
@@ -3087,7 +3091,25 @@ function chatComposer() {
   };
   send.addEventListener('click', go);
   box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); go(); } });
+  // On a phone the keyboard takes half the screen: keep the box and the newest messages above it.
+  box.addEventListener('focus', () => setTimeout(() => { CHAT.compose.scrollIntoView({ block: 'end', behavior: 'smooth' }); CHAT.log.scrollTop = CHAT.log.scrollHeight; }, 350));
   CHAT.compose.replaceChildren(h('div', { class: 'chat-to' }, h('span', { class: 'muted', text: 'To' }), to), h('div', { class: 'send-box' }, box, send));
+}
+// A work update (a plan, what a card came to, a report, a question): a card of its own beside the staff member's face,
+// its kind as a coloured tag, long ones folded to a few lines that open on a tap.
+const WORK_TONE = { result: 'ok', approved: 'ok', action: 'brass', question: 'brass', declined: 'bad', plan: 'info', report: 'info', handoff: 'info' };
+function chatWork(e, when) {
+  const long = e.text.length > 280;
+  const text = h('div', { class: 'chat-text' }, markdown(long ? e.text.slice(0, 279).trimEnd() + '…' : e.text));
+  const body = h('div', { class: 'chat-msg work' },
+    h('div', { class: 'chat-who' }, h('span', { class: 'pill ' + (WORK_TONE[e.kind] || ''), text: ENTRY_KIND[e.kind] || e.kind }), ' ' + (e.who || 'You') + ' · ' + when), text);
+  if (long) {
+    let open = false;
+    const more = h('button', { type: 'button', class: 'link-btn', text: 'Show all' });
+    more.addEventListener('click', () => { open = !open; text.replaceChildren(markdown(open ? e.text : e.text.slice(0, 279).trimEnd() + '…')); more.textContent = open ? 'Show less' : 'Show all'; });
+    body.append(more);
+  }
+  return h('div', { class: 'chat-row' }, e.agent ? agentFace(e.agent, e.who, 32) : h('span', { class: 'chat-face-gap' }), body);
 }
 function chatTake(d) {
   if (!d) return;
@@ -3109,8 +3131,7 @@ function chatDraw(changed) {
       if (e.kind === 'chat') rows.push(h('div', { class: 'chat-msg me' }, h('div', { class: 'chat-who', text: (e.who || 'You') + ' · ' + when }), h('div', { class: 'chat-text', text: e.text })));
       else if (e.kind === 'answer') rows.push(h('div', { class: 'chat-row' }, agentFace(e.agent || e.who, e.who, 32),
         h('div', { class: 'chat-msg them' }, h('div', { class: 'chat-who', text: e.who + ' · ' + when }), h('div', { class: 'chat-text' }, markdown(e.text)))));
-      else rows.push(h('div', { class: 'chat-note' }, h('span', { class: 'when' }, e.agent ? agentFace(e.agent, e.who, 18) : null, when + ' · ' + (e.who || 'you') + ' · ' + (ENTRY_KIND[e.kind] || e.kind)),
-        h('div', { class: 'journal-text', text: e.text.length > 400 ? e.text.slice(0, 399) + '…' : e.text })));
+      else rows.push(chatWork(e, when));
     }
     if (!rows.length) rows.push(h('div', { class: 'empty', text: CHAT.work ? 'Nothing yet. Write to one of the staff or to everyone. Their plans, results and reports show here as they happen.' : 'No messages yet.' }));
     CHAT.log.replaceChildren(...rows);

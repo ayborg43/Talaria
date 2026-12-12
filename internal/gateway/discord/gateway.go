@@ -63,8 +63,10 @@ type Gateway struct {
 	// Commands, OnUserMessage and StopBackground are passed to the chat engine:
 	// extra commands (/tasks, /goals), a hook for when a user speaks, and a way
 	// for /stop to reach background tasks.
-	Commands       map[string]chat.Command
-	OnUserMessage  func(chatID int64)
+	Commands      map[string]chat.Command
+	OnUserMessage func(chatID int64)
+	// Mention passes "@name …" to a project's staff member (see chat.Engine.Mention).
+	Mention        func(chatID int64, text string) (string, bool)
 	StopBackground func(chatID int64) int
 
 	// Backends, if set, lets each chat choose its model profile with !model;
@@ -102,7 +104,7 @@ func (g *Gateway) setup() {
 			ApprovalTimeout: g.ApprovalTimeout, Stream: g.Stream, EditInterval: g.EditInterval,
 			Environment: g.Environment, Environments: g.Environments,
 			Backends: g.Backends, Prefs: g.Prefs, Permissions: g.Permissions,
-			Commands: g.Commands, OnUserMessage: g.OnUserMessage, StopBackground: g.StopBackground,
+			Commands: g.Commands, OnUserMessage: g.OnUserMessage, Mention: g.Mention, StopBackground: g.StopBackground,
 			MessagesPerMinute: g.MessagesPerMinute,
 			HeldPath:          g.HeldPath, Destructive: g.Destructive, Agents: g.Agents,
 		}

@@ -1164,9 +1164,16 @@ a.ov-row:hover{background:var(--hover,rgba(0,0,0,.03))}
 .chat-msg.them{align-self:flex-start;background:var(--card,#fff);border:1px solid var(--line)}
 .chat-who{font-size:12px;color:var(--muted)}.chat-text{white-space:pre-wrap;font-size:14px}.chat-msg.them .chat-text{white-space:normal}
 .chat-msg.them .chat-text>:first-child{margin-top:0}.chat-msg.them .chat-text>:last-child{margin-bottom:0}.chat-msg.them .chat-text p{margin:4px 0}
-.chat-note{align-self:stretch;display:grid;gap:2px;font-size:13px;color:var(--ink2);padding:2px 4px;border-left:2px solid var(--line)}.chat-note .when{font-size:11px;color:var(--muted)}
+
+.chat-msg.work{background:var(--surface2,rgba(0,0,0,.025));border:1px solid var(--line)}
+.chat-msg.work .chat-who{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.chat-msg.work .pill{font-size:11px;padding:1px 8px}
+.chat-msg.work .chat-text{white-space:normal}.chat-msg.work .chat-text>:first-child{margin-top:0}.chat-msg.work .chat-text>:last-child{margin-bottom:0}.chat-msg.work .chat-text p{margin:4px 0}
+.chat-msg.work .link-btn{justify-self:start;background:none;border:0;padding:2px 0;color:var(--brass-text);font-weight:600;font-size:13px;cursor:pointer}
+.chat-face-gap{width:32px;flex:none}
 .chat-wait{font-size:13px;min-height:1em}.chat-wait:empty{display:none}
-.chat-compose{display:grid;gap:6px}.chat-to{display:flex;align-items:center;gap:8px}.chat-to select{max-width:260px}
+.chat-compose{display:grid;gap:6px;scroll-margin-bottom:12px}.chat-to{display:flex;align-items:center;gap:8px}.chat-to select{max-width:260px}
+.chat-compose textarea{font-size:16px} /* below 16px a phone's browser zooms in when the box is tapped, and the box slides off the screen */
+@media (max-width:700px){.chat-log{max-height:calc(100dvh - 300px);min-height:180px}}
 
 /* A post waiting for your OK, editable before it goes out. */
 .post-edit { width: 100%; box-sizing: border-box; font: inherit; line-height: 1.45; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: inherit; resize: vertical; margin: 6px 0; }
@@ -1216,3 +1223,6 @@ h2.with-face{display:flex;align-items:center;gap:10px}
 .vault-more summary{cursor:pointer;color:var(--muted);font-size:13.5px}.vault-more .field{margin-top:8px}
 @media (max-width:600px){.vault-row{flex-wrap:wrap}.vault-row .acts{width:100%;justify-content:flex-end}}
 .vault-empty .muted{font-size:14px;max-width:56ch}
+
+/* A project's staff member offered after "@" in the chat: its face, what to type, and its project. */
+#mention .chip.staff{display:inline-flex;align-items:center;gap:6px}#mention .chip.staff small{color:var(--muted);font-size:11.5px}

@@ -8,6 +8,7 @@ import (
 
 	"talaria/internal/kanban"
 	"talaria/internal/persona"
+	"talaria/internal/project"
 )
 
 // PersonaInfo is a named agent as the page shows it.
@@ -123,7 +124,8 @@ func (s *Server) personasState() map[string]any {
 	if names == nil {
 		names = []string{}
 	}
-	return map[string]any{"available": true, "agents": s.personaInfos(), "profiles": names, "default_profile": def, "colors": ChannelColors, "scope_groups": persona.ScopeGroups}
+	return map[string]any{"available": true, "agents": s.personaInfos(), "profiles": names, "default_profile": def, "colors": ChannelColors, "scope_groups": persona.ScopeGroups,
+		"staff": s.mentionables()}
 }
 
 func (s *Server) personasGet(w http.ResponseWriter, r *http.Request) {
@@ -312,4 +314,24 @@ func (s *Server) agentFilePost(w http.ResponseWriter, r *http.Request) {
 		out[k] = v
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// mentionables are the projects' staff the person can write to from the chat with "@name" (see project.Mentionables).
+func (s *Server) mentionables() []project.Mentionable {
+	out := []project.Mentionable{}
+	if s.Projects == nil || s.Agents == nil {
+		return out
+	}
+	list, err := s.Projects.List()
+	if err != nil {
+		return out
+	}
+	var own []string
+	for _, a := range s.Agents.List() {
+		own = append(own, a.Name)
+	}
+	if m := project.Mentionables(list, s.Agents.Team, own); m != nil {
+		out = m
+	}
+	return out
 }

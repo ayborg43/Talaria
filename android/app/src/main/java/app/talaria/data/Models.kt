@@ -150,7 +150,13 @@ data class PersonasDto(
     val agents: List<PersonaDto> = emptyList(), val available: Boolean = false,
     val colors: List<String> = emptyList(), val default_profile: String = "",
     val profiles: List<String> = emptyList(), val scope_groups: List<String> = emptyList(),
+    /** Projects' staff the person can write to from any chat: [StaffMentionDto.write] is what to type. */
+    val staff: List<StaffMentionDto> = emptyList(),
 )
+
+/** A project's staff member, as "@name" (or "@name/project" when the name alone is someone else's too). */
+@Serializable
+data class StaffMentionDto(val id: String = "", val name: String = "", val role: String = "", val project: String = "", val project_name: String = "", val write: String = "")
 
 /** One card on the board: a piece of work, the agent that does it, and what its last run reported. */
 @Serializable

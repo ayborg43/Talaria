@@ -78,6 +78,8 @@ type jobRunner struct {
 	notify func(title, body, path string)
 	// alert tells the person something they must act on now (a sign-in code), past quiet hours; nil tells no one.
 	alert func(title, body, path string)
+	// relay sends a staff member's answer to a chat that asked it with "@name", on whichever service that is.
+	relay func(o project.Origin, text string)
 }
 
 func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
@@ -335,6 +337,13 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 			if r.notify != nil {
 				r.notify(proj.Name+": "+named.Name+" answered", what, "/#projects/"+proj.ID)
 			}
+			if r.relay != nil { // asked with "@name" from another chat: the answer goes there too
+				if to, err := r.rt.Projects().TakeAnswerTo(proj.ID, named.ID); err == nil {
+					for _, o := range to {
+						r.relay(o, named.Name+" ("+proj.Name+"):\n"+what)
+					}
+				}
+			}
 		}
 	}
 	if work != nil && j.Card != "" { // the journal keeps what each card came to, day by day
@@ -356,6 +365,11 @@ func (r *jobRunner) run(ctx context.Context, j cron.Job) (string, error) {
 	if err != nil && a.Acted() {
 		// It had already done something. The scheduler tries a failed one-shot again; this one it must not.
 		return reply, cron.Acted(err)
+	}
+	if err != nil && work != nil && j.Session == project.SessionChat {
+		// Its failure is already in the chat, as its answer (and sent to whoever asked with "@name"): trying again
+		// would post it again, once a try, for one question. The person asks again when they like.
+		return reply, cron.Final(err)
 	}
 	return reply, err
 }

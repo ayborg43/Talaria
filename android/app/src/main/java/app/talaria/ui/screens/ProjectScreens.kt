@@ -56,6 +56,8 @@ import app.talaria.ui.components.Button
 import app.talaria.ui.components.EmptyState
 import app.talaria.ui.components.ErrorNote
 import app.talaria.ui.components.Gap
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.width
 import app.talaria.ui.components.Markdown
 import app.talaria.ui.components.OutlinedTextField
 import app.talaria.ui.components.Panel
@@ -305,7 +307,7 @@ fun ProjectFormScreen(repo: Repo, project: ProjectDto?, onDone: (String?) -> Uni
 }
 
 /** One project: how its day is going, its board, what its work reported, and its controls. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ProjectScreen(
     repo: Repo, id: String, onBack: () -> Unit, onEdit: (ProjectDto) -> Unit, onWatch: (String) -> Unit,
@@ -336,6 +338,9 @@ fun ProjectScreen(
             } catch (e: Exception) { error = e.message }
         }
     }
+    // While the keyboard is up in the chat, the project's head and tabs fold away, so the messages and what you type
+    // keep the screen: on a short phone the head alone took half of what the keyboard left.
+    val typing = view == 0 && androidx.compose.foundation.layout.WindowInsets.isImeVisible
     Column(modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text(p?.name ?: "Project", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -353,7 +358,7 @@ fun ProjectScreen(
             page.error?.let { ErrorNote(it, Modifier.padding(16.dp)) }
             return@Column
         }
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        if (!typing) Column(Modifier.padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Pill(statusNames[p.status] ?: p.status, if (p.status == "active") Tone.Ok else Tone.Neutral)
                 Text("${dollars(p.spent_today)} of ${dollars(p.spend_per_day)} today · ${dollars(p.spent_month)} this month · ${p.running_now} of ${p.running} running", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
@@ -369,11 +374,11 @@ fun ProjectScreen(
             }
             error?.let { Gap(8.dp); ErrorNote(it) }
         }
-        androidx.compose.material3.PrimaryScrollableTabRow(selectedTabIndex = view, containerColor = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onSurface, edgePadding = 8.dp, modifier = Modifier.padding(top = 8.dp)) {
+        if (!typing) androidx.compose.material3.PrimaryScrollableTabRow(selectedTabIndex = view, containerColor = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onSurface, edgePadding = 8.dp, modifier = Modifier.padding(top = 8.dp)) {
             listOf("Chat", "Today", "Board", "Team", "Journal", "Brief").forEachIndexed { i, t -> Tab(selected = view == i, onClick = { view = i }, text = { Text(t, style = MaterialTheme.typography.labelLarge) }) }
         }
         when (view) {
-            0 -> ChatTab(repo, id)
+            0 -> ChatTab(repo, id, typing)
             1 -> page.value?.let { TodayTab(repo, it, onChanged = { page.refresh() }, onWatch = onWatch, onOpenStaff = { a -> staff = a }) }
             2 -> BoardTab(repo, onWatch = onWatch, onOpenCard = onOpenCard, onNewCard = onNewCard, project = id)
             3 -> page.value?.let { TeamTab(repo, it, onChanged = { page.refresh() }) }
@@ -654,7 +659,7 @@ private val planStates = mapOf("drafting" to "Planning its day…", "waiting" to
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ChatTab(repo: Repo, id: String) {
+private fun ChatTab(repo: Repo, id: String, typing: Boolean) {
     val path = "/api/projects/" + java.net.URLEncoder.encode(id, "UTF-8") + "/chat"
     val chat = rememberPolled(4000, "chat-$id") { repo.api.getJson<ProjectChatDto>(path) }
     var work by remember { mutableStateOf(true) }
@@ -665,11 +670,11 @@ private fun ChatTab(repo: Repo, id: String) {
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val c = chat.value
     val shown = c?.entries.orEmpty().filter { work || it.kind == "chat" || it.kind == "answer" }
-    LaunchedEffect(shown.lastOrNull()?.id) { // the newest at the foot, as in any chat: day headings and an error line are items too
+    LaunchedEffect(shown.lastOrNull()?.id, typing) { // the newest at the foot, kept in sight when the keyboard opens, as in any chat: day headings and an error line are items too
         if (shown.isNotEmpty()) list.scrollToItem(shown.size + shown.map { it.day }.distinct().size - 1 + (if (chat.error != null) 1 else 0))
     }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!typing) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("With the team, and what they are doing", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             FilterChip(selected = work, onClick = { work = !work }, label = { Text("Work updates") })
         }
@@ -744,14 +749,39 @@ private fun ChatLine(e: JournalDto) {
                 }
             }
         }
-        else -> Column(Modifier.fillMaxWidth().padding(start = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (e.agent.isNotEmpty()) app.talaria.ui.components.AgentAvatar(e.agent, e.who, 18.dp)
-                Text(time + " · " + e.who.ifEmpty { "you" } + " · " + (entryKinds[e.kind] ?: e.kind), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+            // A work update: what a staff member planned, finished or reported, as a card of its own beside its face.
+            if (e.agent.isNotEmpty()) app.talaria.ui.components.AgentAvatar(e.agent, e.who, 30.dp)
+            else androidx.compose.foundation.layout.Spacer(Modifier.width(30.dp))
+            var open by remember(e.id) { mutableStateOf(false) }
+            val long = e.text.length > 280
+            androidx.compose.material3.Surface(
+                onClick = { if (long) open = !open },
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth(0.92f),
+            ) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill(entryKinds[e.kind] ?: e.kind, kindTone(e.kind))
+                        Text(e.who.ifEmpty { "You" } + " · " + time, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Gap(6.dp)
+                    Markdown(if (open || !long) e.text.take(4000) else e.text.take(280).trimEnd() + "…")
+                    if (long) Text(if (open) "Show less" else "Show all", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.extra.brassText, modifier = Modifier.padding(top = 4.dp))
+                }
             }
-            Text(e.text.take(400), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+private fun kindTone(kind: String) = when (kind) {
+    "result", "approved" -> Tone.Ok
+    "action", "question" -> Tone.Brass
+    "declined" -> Tone.Bad
+    "plan", "report", "handoff" -> Tone.Info
+    else -> Tone.Neutral
 }
 
 private val entryKinds = mapOf("plan" to "Plan", "approved" to "Approved", "declined" to "Declined", "result" to "Card", "report" to "Report", "instruction" to "Instruction", "question" to "Question", "reply" to "Your answer", "handoff" to "Handed on", "action" to "Needs you", "chat" to "Chat", "answer" to "Answer")

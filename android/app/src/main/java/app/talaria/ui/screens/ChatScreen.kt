@@ -692,17 +692,40 @@ private fun Composer(draft: String, onDraft: (String) -> Unit, onSend: () -> Uni
 
 /**
  * While an "@" is being typed at the end of the message, the names of the saved agents that fit, one tap each to write
- * `@name ` in. The names are asked of the server once, the first time an "@" is typed after the chat opens; typing "@"
- * costs nothing when there are no agents. The message itself is sent as typed.
+ * `@name ` in, and, at the start of a message, the projects' staff: what is written to one of them goes to them in
+ * their project's chat, and their answer comes back here. The names are asked of the server once, the first time an
+ * "@" is typed after the chat opens; typing "@" costs nothing when there are none. The message itself is sent as typed.
  */
 @Composable
 private fun MentionRow(repo: Repo, draft: String, onDraft: (String) -> Unit) {
-    var names by remember(repo.store.baseUrl) { mutableStateOf<List<String>?>(null) }
+    var roster by remember(repo.store.baseUrl) { mutableStateOf<app.talaria.data.PersonasDto?>(null) }
     val typing = app.talaria.ui.Mentions.typing(draft)
-    LaunchedEffect(typing, names == null) {
-        if (typing && names == null) names = runCatching { repo.api.getJson<app.talaria.data.PersonasDto>("/api/personas").let { p -> if (p.available) p.agents.map { it.name } else emptyList() } }.getOrDefault(emptyList())
+    LaunchedEffect(typing, roster == null) {
+        if (typing && roster == null) roster = runCatching { repo.api.getJson<app.talaria.data.PersonasDto>("/api/personas") }.getOrDefault(app.talaria.data.PersonasDto())
     }
-    val shown = if (typing) app.talaria.ui.Mentions.suggest(draft, names.orEmpty()) else emptyList()
+    val r = roster
+    val names = if (r?.available == true) r.agents.map { it.name } else emptyList()
+    val first = app.talaria.ui.Mentions.at(draft) == 0 // the server passes a message on to staff only when it starts with the name
+    val staff = if (typing && first) r?.staff.orEmpty().filter { s -> listOf(s.write.drop(1), s.name).any { it.startsWith(draft.drop(1), ignoreCase = true) } && draft.drop(1).length <= s.write.length - 1 && !draft.equals(s.write + " ", ignoreCase = true) }.take(app.talaria.ui.Mentions.MAX) else emptyList()
+    val shown = if (typing) app.talaria.ui.Mentions.suggest(draft, names) else emptyList()
+    if (staff.isNotEmpty()) {
+        androidx.compose.foundation.lazy.LazyRow(
+            Modifier.fillMaxWidth().padding(top = 4.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(shown, key = { "a-$it" }) { n ->
+                androidx.compose.material3.SuggestionChip(onClick = { onDraft(app.talaria.ui.Mentions.insert(draft, n)) }, label = { Text("@$n") })
+            }
+            items(staff, key = { "s-" + it.id }) { s ->
+                androidx.compose.material3.SuggestionChip(
+                    onClick = { onDraft(s.write + " ") },
+                    icon = { app.talaria.ui.components.AgentAvatar(s.id, s.name, 20.dp) },
+                    label = { Text(s.write + "  · " + s.project_name, maxLines = 1) },
+                )
+            }
+        }
+        return
+    }
     if (shown.isEmpty()) return
     androidx.compose.foundation.lazy.LazyRow(
         Modifier.fillMaxWidth().padding(top = 4.dp),

@@ -183,6 +183,14 @@ CREATE TABLE IF NOT EXISTS project_chat_wait(
 	at INTEGER NOT NULL,
 	PRIMARY KEY(project, agent)
 );
+CREATE TABLE IF NOT EXISTS project_chat_route(
+	project TEXT NOT NULL,
+	agent TEXT NOT NULL,
+	gateway TEXT NOT NULL,
+	chat_id INTEGER NOT NULL,
+	at INTEGER NOT NULL,
+	PRIMARY KEY(project, agent, gateway, chat_id)
+);
 CREATE TABLE IF NOT EXISTS project_wishes(
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	project TEXT NOT NULL,

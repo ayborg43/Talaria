@@ -257,7 +257,10 @@ func mustList(t *testing.T, s *Store) []Card {
 func TestRoomHoldsAChatsCards(t *testing.T) {
 	r := newRig(t)
 	room := map[int64]int{1: 1}
-	r.d.Room = func(_ string, chat int64) (int, bool, string) { n, ok := room[chat]; return n, ok, "the project is paused" }
+	r.d.Room = func(_ string, chat int64) (int, bool, string) {
+		n, ok := room[chat]
+		return n, ok, "the project is paused"
+	}
 	a := mustAdd(t, r.cards, Card{Title: "a", Agent: Main, Column: Ready})
 	b := mustAdd(t, r.cards, Card{Title: "b", Agent: Main, Column: Ready})
 	r.d.Sweep("web", r.ctl)

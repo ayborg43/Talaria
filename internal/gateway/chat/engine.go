@@ -52,6 +52,10 @@ type Engine struct {
 	// OnUserMessage, if set, is told when a user sends a message for the agent
 	// (not a command): the user is there, and has a say in anything under way.
 	OnUserMessage func(chatID int64)
+	// Mention, if set, is offered each message that starts with "@": one for someone other than the agent (a project's
+	// staff member) is passed on there, and what it answers is sent here at once instead of asking the agent. ok false
+	// leaves the message to the agent.
+	Mention func(chatID int64, text string) (reply string, ok bool)
 	// StopBackground, if set, stops the chat's background tasks and says how many.
 	// /stop uses it when nothing is running in the conversation itself.
 	StopBackground func(chatID int64) int
@@ -353,6 +357,13 @@ func (e *Engine) Incoming(chatID, userID int64, text string) {
 				e.send(c.id, fmt.Sprintf("That is more than %d messages a minute, so I am ignoring some. Slow down and I will carry on.", e.MessagesPerMinute))
 			}
 			break
+		}
+		if e.Mention != nil && strings.HasPrefix(strings.TrimSpace(text), "@") {
+			if reply, ok := e.Mention(chatID, text); ok {
+				metrics.Inc("talaria_messages_total", "gateway", strings.ToLower(e.T.Service()), "result", "mention")
+				e.send(c.id, reply)
+				break
+			}
 		}
 		metrics.Inc("talaria_messages_total", "gateway", strings.ToLower(e.T.Service()), "result", "accepted")
 		if e.OnUserMessage != nil {
