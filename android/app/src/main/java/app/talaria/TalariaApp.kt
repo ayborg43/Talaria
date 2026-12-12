@@ -18,6 +18,9 @@ class TalariaApp : Application() {
     lateinit var phone: app.talaria.phone.PhoneLink
         private set
     val voice: app.talaria.voice.VoiceController by lazy { app.talaria.voice.VoiceController(this, repo) }
+    /** The model on this phone, loaded only while it is answering. */
+    val local: app.talaria.local.LocalModel by lazy { app.talaria.local.LocalModel(this) }
+    val localChat: app.talaria.local.LocalChat by lazy { app.talaria.local.LocalChat(this, local) }
 
     override fun onCreate() {
         super.onCreate()

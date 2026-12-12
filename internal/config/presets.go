@@ -38,6 +38,8 @@ func Presets() []Preset {
 			Hint: "One key for many models. Set the model to any id from openrouter.ai/models."},
 		{Label: "Ollama", Type: "openai", BaseURL: "http://localhost:11434/v1", Model: "llama3.1",
 			Hint: "Models on your own machine: no key, no account. Install Ollama and pull a model first."},
+		{Label: "This phone", Type: "phone", Model: "on-phone",
+			Hint: "The small model on your own phone (Talaria on Android, Settings, On-phone model). Free and private, but slow and with no tools: good for short summaries, drafts and quick answers, and as a last fallback. Works only while the phone is linked."},
 		{Label: "Google Gemini", Type: "openai", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Model: "gemini-2.0-flash", KeyEnv: "GEMINI_API_KEY", NeedsKey: true,
 			Hint: "Google's models through their OpenAI-compatible endpoint. Paste a key from aistudio.google.com."},
 		{Label: "Azure OpenAI", Type: "azure", Model: "gpt-4o-mini", KeyEnv: "AZURE_OPENAI_API_KEY", NeedsKey: true, APIVersion: "2024-10-21",

@@ -290,7 +290,9 @@ func (c *cli) setupModel(gateway bool) (err error) {
 		appCfg.Vault = vlt
 	}
 	if gateway {
-		appCfg.Phone = phone.NewHub() // only a gateway has a phone to link to
+		hub := phone.NewHub() // only a gateway has a phone to link to
+		appCfg.Phone = hub
+		provider.SetPhone(hub.Model) // and only through it can a "phone" profile reach the phone's own model
 	}
 	c.res, c.p = res, p
 	c.rt = app.Open(appCfg)

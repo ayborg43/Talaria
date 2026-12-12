@@ -23,7 +23,7 @@ a script or a deploy can gate on it; `--json` prints the report and `--quick` le
 
 ## Models and profiles
 
-Seven provider types (and presets for many services, which are OpenAI-compatible and use `openai` with their own address, Google Gemini among them):
+Eight provider types (and presets for many services, which are OpenAI-compatible and use `openai` with their own address, Google Gemini among them):
 
 | `type` | Talks to | Default base URL |
 |---|---|---|
@@ -34,6 +34,14 @@ Seven provider types (and presets for many services, which are OpenAI-compatible
 | `azure` | your own Azure OpenAI resource (deployments, `api-key`, an API version) | your resource's address |
 | `vertex` | Google Vertex AI: Gemini and the other models Google hosts, on your project | made from `project` and `region` |
 | `bedrock` | Amazon Bedrock through the Converse API: Claude, Llama, Mistral, Nova and more, on your AWS account | made from `region` |
+| `phone` | the small model on your Android phone (llama.cpp in the Talaria app), reached over the phone's link to `tal gateway` | none |
+
+**The phone's own model.** On the phone, Settings → On-phone model downloads a small model (Gemma 3 1B, Llama 3.2 1B or 3B,
+Qwen 2.5 1.5B) and runs it on the phone. It does two things: the chat offers a conversation with it, kept on the phone,
+while the server cannot be reached; and with "Let the server use it" on, a profile of type `phone` (`{"type": "phone"}`, the
+"This phone" preset) sends it a conversation over the phone link and gets its answer back as it is written. It is given no
+tools (it answers in plain text, with a note saying so), costs nothing, and is always the last of the automatic fallbacks.
+The request waits for the phone for up to three minutes without a word before giving up, and tells the phone to stop.
 
 With no config file, Talaria uses `openai` and reads `OPENAI_API_KEY`, as before. To keep several
 setups and switch between them, create a config file:

@@ -8,3 +8,7 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+# The on-phone model: native methods are looked up by name, and the native code calls Sink.onPiece by name.
+-keepclasseswithmembernames class app.talaria.local.LlamaNative { native <methods>; }
+-keep interface app.talaria.local.LlamaNative$Sink { *; }
+-keep class * implements app.talaria.local.LlamaNative$Sink { boolean onPiece(byte[]); }

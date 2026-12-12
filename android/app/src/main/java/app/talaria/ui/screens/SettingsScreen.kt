@@ -166,6 +166,15 @@ private fun SettingsHome(activity: AppCompatActivity, repo: Repo, modifier: Modi
                             trailing = { Pill(if (phoneOps.isEmpty()) "Off" else "${phoneOps.size} on", if (phoneOps.isEmpty()) Tone.Neutral else Tone.Brass) },
                             onClick = { onOpen("phone") },
                         )
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        val local = (activity.application as app.talaria.TalariaApp).local
+                        val localSel by local.selected.collectAsState()
+                        val localHave by local.installed.collectAsState()
+                        LinkRow(
+                            "On-phone model", "A small AI model that runs on this phone: chat with it offline, and let your server ask it for short jobs.",
+                            trailing = { Pill(app.talaria.local.Catalog.byId(localSel)?.takeIf { it.id in localHave }?.name ?: "None", if (localSel in localHave) Tone.Brass else Tone.Neutral) },
+                            onClick = { onOpenScreen("localmodel") },
+                        )
                     }
                 }
 

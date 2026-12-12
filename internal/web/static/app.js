@@ -1295,7 +1295,7 @@ function newProfileForm() {
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'API key', for: 'prof-apikey' }), h('input', { id: 'prof-apikey', name: 'prof-apikey', autocomplete: 'off', type: 'password', placeholder: 'sk-…' })),
     strengthsRow([], S.settings.strengths),
     h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'What it is for (the agent reads this when it picks a model for a task)', for: 'prof-notes' }), h('input', { id: 'prof-notes', name: 'prof-notes', autocomplete: 'off', type: 'text', maxlength: '200', placeholder: 'e.g. my free one: fine for summaries and lookups' })),
-    h('div', { class: 'field-note', text: 'Provider types: openai, anthropic, deepseek, muse, azure, vertex or bedrock. Keys are stored in config.json.' }),
+    h('div', { class: 'field-note', text: 'Provider types: openai, anthropic, deepseek, muse, azure, vertex, bedrock or phone (the model on your Android phone, reached over its link). Keys are stored in config.json.' }),
     h('div', { class: 'btn-row' },
       h('button', { class: 'btn primary big', type: 'button', text: 'Add', onclick: saveProfile }),
       h('button', { class: 'btn big', type: 'button', text: 'Cancel', onclick: () => { settingsEditing = null; renderSettings(); } })));

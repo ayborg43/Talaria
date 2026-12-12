@@ -166,7 +166,7 @@ fun Root(
         when (Tab.entries[current]) {
             Tab.Chat -> Column(mod) {
                 Box(Modifier.weight(1f)) {
-                    ChatScreen(repo, voice, draft, { draft = it }, onOpenChats = { chats = true }, onOpenBrowser = { browser = true }, onAttach = onAttach, onPhoto = onTakePhoto, externalError = uploadError, onExternalErrorShown = onUploadErrorShown, focusSignal = askFocus, approvalSignal = approvalJump)
+                    ChatScreen(repo, voice, draft, { draft = it }, onOpenChats = { chats = true }, onOpenBrowser = { browser = true }, onAttach = onAttach, onPhoto = onTakePhoto, externalError = uploadError, onExternalErrorShown = onUploadErrorShown, focusSignal = askFocus, approvalSignal = approvalJump, onLocalChat = { extra = "localchat" })
                 }
             }
             Tab.Today -> TodayScreen(repo, mod, onAsk = { draft = it; tab = 0 }, onChat = { tab = 0 }, onAllFiles = { allFiles = true }, onDigest = { extra = "digest" })
@@ -220,6 +220,8 @@ fun Root(
         if (extra.isNotEmpty()) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
             when (extra) {
                 "cost" -> app.talaria.ui.screens.CostScreen(repo, onBack = { extra = "" })
+                "localmodel" -> app.talaria.ui.screens.LocalModelScreen(onBack = { extra = "" }, onChat = { extra = "localchat" })
+                "localchat" -> app.talaria.ui.screens.LocalChatScreen(onBack = { extra = "" }, onSetup = { extra = "localmodel" })
                 "digest" -> app.talaria.ui.screens.DigestScreen(repo, onBack = { extra = "" })
                 "retention" -> app.talaria.ui.screens.RetentionScreen(repo, onBack = { extra = "" })
                 "vault" -> app.talaria.ui.screens.VaultScreen(repo, onBack = { extra = "" })

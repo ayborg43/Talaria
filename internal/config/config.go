@@ -132,6 +132,9 @@ func (c *Config) Price(name string) (in, out float64, ok bool) {
 	liveMu.RLock()
 	defer liveMu.RUnlock()
 	p, found := c.Prices[name]
+	if !found && c.Profiles[name].Type == provider.TypePhone {
+		return 0, 0, true // the phone's own model costs nothing to ask
+	}
 	return p.In, p.Out, found
 }
 
@@ -1054,10 +1057,12 @@ var calendarName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 var (
 	defaultModel = map[string]string{provider.TypeOpenAI: "gpt-4o-mini", provider.TypeAnthropic: "claude-sonnet-5-5", provider.TypeDeepSeek: "deepseek-flash", provider.TypeMuse: "muse-spark-1.3",
-		provider.TypeAzure: "gpt-4o-mini", provider.TypeVertex: "google/gemini-2.5-flash", provider.TypeBedrock: "us.anthropic.claude-sonnet-4-5-20250929-v1:0"}
+		provider.TypeAzure: "gpt-4o-mini", provider.TypeVertex: "google/gemini-2.5-flash", provider.TypeBedrock: "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+		provider.TypePhone: "on-phone"}
 	// For Vertex the "key" is the Google credentials file; for Bedrock a Bedrock API key (AWS access keys are read separately).
 	defaultKeyEnv = map[string]string{provider.TypeOpenAI: "OPENAI_API_KEY", provider.TypeAnthropic: "ANTHROPIC_API_KEY", provider.TypeDeepSeek: "DEEPSEEK_API_KEY", provider.TypeMuse: "MODEL_API_KEY",
-		provider.TypeAzure: "AZURE_OPENAI_API_KEY", provider.TypeVertex: "GOOGLE_APPLICATION_CREDENTIALS", provider.TypeBedrock: "AWS_BEARER_TOKEN_BEDROCK"}
+		provider.TypeAzure: "AZURE_OPENAI_API_KEY", provider.TypeVertex: "GOOGLE_APPLICATION_CREDENTIALS", provider.TypeBedrock: "AWS_BEARER_TOKEN_BEDROCK",
+		provider.TypePhone: ""}
 	// awsKeyEnvs are the variables an AWS identity is read from. They are secrets, so they are listed with the model keys.
 	awsKeyEnvs = []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"}
 	// cloudHosts are the address endings each cloud type's credentials may be sent to without being named.
@@ -1072,7 +1077,9 @@ var (
 func DefaultKeyEnvs() []string {
 	var out []string
 	for _, v := range defaultKeyEnv {
-		out = append(out, v)
+		if v != "" { // the phone's model has no key
+			out = append(out, v)
+		}
 	}
 	out = append(out, awsKeyEnvs...)
 	slices.Sort(out)
@@ -1364,12 +1371,17 @@ func (c *Config) AutoFallbacks(primary string) []string {
 			out = append(out, d)
 		}
 	}
+	var phones []string // the phone's model is slow and has no tools: it is the last one tried, never ahead of a real service
 	for _, n := range c.ProfileNames() {
 		if n != primary && !slices.Contains(out, n) {
+			if c.Profiles[n].Type == provider.TypePhone {
+				phones = append(phones, n)
+				continue
+			}
 			out = append(out, n)
 		}
 	}
-	return out
+	return append(out, phones...)
 }
 
 func (c *Config) ProfileNames() []string {

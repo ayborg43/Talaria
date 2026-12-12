@@ -70,6 +70,15 @@ See `TESTING.md` for what has been checked and a checklist for a real phone.
 
 A debug build also contains a test hook (`src/debug`) that feeds the voice pipeline a recording; release builds do not.
 
+## The on-phone model
+
+`app/src/main/cpp` builds llama.cpp into the app (64-bit Arm only). Its source is not in this repository: run
+`scripts/fetch-llama.sh` once (it clones the pinned release, v1.1.1, into `third_party/llama.cpp`, which git ignores) before the
+first build. The NDK (27.1) and CMake (3.22.1) come from the Android SDK. llama.cpp's CPU code is built once per Arm
+generation and the best one is loaded at run time, so native libraries are unpacked at install (`useLegacyPackaging`); they add
+about 8 MB to the APK. Models are not in the APK: the person downloads one from Hugging Face on the On-phone model screen, into
+the app's own storage. `local/LocalModel.kt` loads it only while it answers and lets go of it after two idle minutes.
+
 ## Layout
 
 ```

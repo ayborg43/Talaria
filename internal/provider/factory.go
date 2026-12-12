@@ -14,7 +14,7 @@ const (
 )
 
 // Types lists the provider types, in the order they are named to the user.
-var Types = []string{TypeOpenAI, TypeAnthropic, TypeDeepSeek, TypeMuse, TypeAzure, TypeVertex, TypeBedrock}
+var Types = []string{TypeOpenAI, TypeAnthropic, TypeDeepSeek, TypeMuse, TypeAzure, TypeVertex, TypeBedrock, TypePhone}
 
 // Known says whether typ is a provider type ("" counts: it means openai).
 func Known(typ string) bool {
@@ -102,6 +102,8 @@ func DefaultBaseURL(typ string) string {
 		return "https://api.deepseek.com"
 	case TypeMuse:
 		return "https://api.meta.ai/v1"
+	case TypePhone:
+		return "" // it is reached over the phone link, not an address
 	case TypeAzure, TypeVertex, TypeBedrock:
 		return "" // it depends on the account: see CloudBaseURL
 	}
@@ -117,6 +119,8 @@ func New(s Spec) (Provider, error) {
 		base = CloudBaseURL(s.Type, s.Region, s.Project)
 	}
 	switch s.Type {
+	case TypePhone:
+		return &Phone{MaxTokens: s.MaxTokens}, nil
 	case TypeAzure:
 		if base == "" {
 			return nil, fmt.Errorf("an Azure profile needs base_url: the address of your resource, like https://my-resource.openai.azure.com")

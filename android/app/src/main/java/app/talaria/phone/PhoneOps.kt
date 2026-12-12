@@ -54,6 +54,8 @@ object Op {
     const val MAP = "map"
     const val SMS_DRAFT = "sms_draft"
     val writes = listOf(ALARM, TIMER, REMINDER, MAP, SMS_DRAFT)
+    /** Neither a read nor a write: the server may ask the model on this phone for a reply (Settings, On-phone model). */
+    const val MODEL = "model"
     val all = listOf(STATUS, LOCATION, CONTACTS, CALENDAR, NOTIFICATIONS, TRIGGERS) + writes
 }
 
@@ -72,6 +74,7 @@ object PhoneOps {
     /** Whether the phone would answer [op] right now: its permission (or special access) is in place. */
     fun permitted(ctx: Context, op: String): Boolean = when (op) {
         Op.NOTIFICATIONS -> PhoneNotificationListener.enabled(ctx)
+        Op.MODEL -> (ctx.applicationContext as app.talaria.TalariaApp).local.current != null
         else -> permissions(op).let { p -> p.isEmpty() || p.any { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED } }
     }
 

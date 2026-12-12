@@ -129,10 +129,15 @@ class PhoneLink(private val ctx: Context, private val repo: Repo) {
             triggers.set(if (Op.TRIGGERS in _ops.value) list else emptyList())
             return
         }
+        if (m["t"]?.jsonPrimitive?.content == "cancel") { // the server gave up on a reply: stop writing it
+            m["id"]?.jsonPrimitive?.content?.toLongOrNull()?.let { id -> modelJobs.remove(id)?.let { local.stop(); it.cancel() } }
+            return
+        }
         if (m["t"]?.jsonPrimitive?.content != "req") return
         val id = m["id"]?.jsonPrimitive?.content?.toLongOrNull() ?: return
         val op = m["op"]?.jsonPrimitive?.content.orEmpty()
         val args = (m["args"] as? JsonObject) ?: JsonObject(emptyMap())
+        if (op == Op.MODEL) { serveModel(ws, id, args); return }
         scope.launch(Dispatchers.IO) {
             val result = runCatching {
                 if (op !in _ops.value) throw Refused("The person has not turned this on on their phone.")
@@ -147,6 +152,47 @@ class PhoneLink(private val ctx: Context, private val repo: Repo) {
                 if (err == null) put("data", result.getOrThrow()) else put("error", message(err))
             })
         }
+    }
+
+    private val local get() = (ctx.applicationContext as app.talaria.TalariaApp).local
+    private val modelJobs = java.util.concurrent.ConcurrentHashMap<Long, kotlinx.coroutines.Job>()
+
+    /**
+     * The server asks the model on this phone for a reply. Its pieces go back as they are written, so the server can
+     * show them and knows the phone is still at it; the whole reply ends it.
+     */
+    private fun serveModel(ws: WebSocket, id: Long, args: JsonObject) {
+        modelJobs[id] = scope.launch(Dispatchers.Default) {
+            val started = System.currentTimeMillis()
+            val result = runCatching {
+                if (Op.MODEL !in _ops.value) throw Refused("The person has not let the server use the model on their phone.")
+                val msgs = (args["messages"] as? JsonArray).orEmpty().mapNotNull { e ->
+                    val o = e as? JsonObject ?: return@mapNotNull null
+                    (o["role"]?.jsonPrimitive?.content ?: return@mapNotNull null) to o["content"]?.jsonPrimitive?.content.orEmpty()
+                }
+                if (msgs.isEmpty()) throw Refused("The request had no conversation in it.")
+                val max = args["max_tokens"]?.jsonPrimitive?.content?.toIntOrNull()?.coerceIn(16, 4096) ?: 768
+                send(ws, buildJsonObject { put("t", "chunk"); put("id", id); put("text", "") }) // started: the server waits on
+                local.reply(msgs, max) { piece -> send(ws, buildJsonObject { put("t", "chunk"); put("id", id); put("text", piece) }) }
+            }
+            modelJobs.remove(id)
+            val err = result.exceptionOrNull()
+            if (err is kotlinx.coroutines.CancellationException) return@launch
+            val r = result.getOrNull()
+            val secs = (System.currentTimeMillis() - started) / 1000
+            record(PhoneEvent(System.currentTimeMillis(), Op.MODEL, err == null, if (r != null) "${r.model}: ${r.tokensOut} tokens written in ${secs}s" else modelMessage(err!!)))
+            send(ws, buildJsonObject {
+                put("t", "res"); put("id", id); put("ok", err == null)
+                if (r != null) put("data", buildJsonObject {
+                    put("text", r.text); put("model", r.model); put("tokens_in", r.tokensIn); put("tokens_out", r.tokensOut); put("truncated", r.truncated)
+                }) else put("error", modelMessage(err!!))
+            })
+        }
+    }
+
+    private fun modelMessage(e: Throwable) = when (e) {
+        is Refused, is app.talaria.local.LocalModelException -> e.message.orEmpty()
+        else -> "The model on the phone failed: ${e.message ?: e.javaClass.simpleName}"
     }
 
     private fun message(e: Throwable) = when (e) {

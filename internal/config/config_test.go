@@ -1094,3 +1094,17 @@ func TestContextLimitDefaultsAndIsValidated(t *testing.T) {
 		}
 	}
 }
+
+func TestThePhonesModelIsTheLastFallback(t *testing.T) {
+	c := &Config{DefaultProfile: "main", Profiles: map[string]Profile{
+		"main": {}, "a-phone": {Type: "phone"}, "cheap": {}, "z": {},
+	}}
+	got := strings.Join(c.AutoFallbacks("cheap"), ",")
+	if got != "main,z,a-phone" {
+		t.Fatalf("got %s", got)
+	}
+	r, err := c.Resolve(Overrides{Profile: "a-phone"}, func(string) string { return "" })
+	if err != nil || r.BaseURL != "" || r.Model != "on-phone" || r.CheckKey() != nil {
+		t.Fatalf("resolved %+v, %v", r, err)
+	}
+}

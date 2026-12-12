@@ -22,6 +22,9 @@ const (
 	OpCalendar      = "calendar"      // the phone's own calendars, for the next few days
 	OpNotifications = "notifications" // what is showing in the notification shade
 	OpTriggers      = "triggers"      // the phone may tell the agent when something happens on it (battery, charger, Wi-Fi, Bluetooth)
+	// OpModel is the language model on the phone itself, which the gateway may ask for a reply (a profile of type "phone").
+	// It is neither a read nor a write: what goes down is a conversation, and what comes back is the model's text.
+	OpModel = "model"
 )
 
 // What the phone can be asked to do (phone_do). Each is its own switch on the phone, off until the person turns it on,
@@ -39,7 +42,7 @@ const (
 var Writes = []string{OpAlarm, OpTimer, OpReminder, OpMap, OpSMSDraft}
 
 // Ops lists every operation, in the order the phone's settings show them.
-var Ops = append([]string{OpStatus, OpLocation, OpContacts, OpCalendar, OpNotifications, OpTriggers}, Writes...)
+var Ops = append([]string{OpStatus, OpLocation, OpContacts, OpCalendar, OpNotifications, OpTriggers}, append(slices.Clone(Writes), OpModel)...)
 
 // ErrNotConnected is what a tool gets when no phone is linked.
 var ErrNotConnected = errors.New("the phone is not connected. Talaria on the phone keeps a link while its alerts are on; opening the app brings it back")
@@ -67,6 +70,14 @@ type Status struct {
 type reply struct {
 	data json.RawMessage
 	err  string
+}
+
+// waiter is a request waiting for its answer. chunk, if set, is told each piece of text the phone sends before it
+// (a model's reply as it is written), and alive is poked each time so a long answer that is still coming is not cut off.
+type waiter struct {
+	ch    chan reply
+	chunk func(string)
+	alive chan struct{}
 }
 
 // Hub holds the one linked phone. A newer connection replaces an older one: it is the same person on the same phone
@@ -133,12 +144,12 @@ type Link struct {
 	mu   sync.Mutex
 	info Info
 	next uint64
-	wait map[uint64]chan reply
+	wait map[uint64]*waiter
 }
 
 // Attach links a phone's connection. The caller feeds what arrives to Receive and calls Detach when it ends.
 func (h *Hub) Attach(c Conn) *Link {
-	l := &Link{h: h, conn: c, done: make(chan struct{}), ready: make(chan struct{}), wait: map[uint64]chan reply{}}
+	l := &Link{h: h, conn: c, done: make(chan struct{}), ready: make(chan struct{}), wait: map[uint64]*waiter{}}
 	l.info.Since, l.info.LastSeen = time.Now(), time.Now()
 	h.mu.Lock()
 	old := h.cur
@@ -185,6 +196,7 @@ type incoming struct {
 	OK    bool            `json:"ok"`
 	Data  json.RawMessage `json:"data"`
 	Error string          `json:"error"`
+	Text  string          `json:"text"`
 }
 
 // Receive handles one message from the phone: its hello, a change to what it shares, or an answer.
@@ -219,17 +231,30 @@ func (l *Link) Receive(raw []byte) {
 		had := slices.Contains(l.info.Caps, OpTriggers)
 		l.info.Caps = known(m.Caps)
 		push = !had && slices.Contains(l.info.Caps, OpTriggers)
+	case "chunk":
+		w, ok := l.wait[m.ID]
+		l.mu.Unlock()
+		if ok {
+			select {
+			case w.alive <- struct{}{}:
+			default:
+			}
+			if w.chunk != nil && m.Text != "" {
+				w.chunk(m.Text)
+			}
+		}
+		return
 	case "res":
-		ch, ok := l.wait[m.ID]
+		w, ok := l.wait[m.ID]
 		if !ok {
 			l.mu.Unlock()
 			return
 		}
 		delete(l.wait, m.ID)
 		if m.OK {
-			ch <- reply{data: m.Data}
+			w.ch <- reply{data: m.Data}
 		} else {
-			ch <- reply{err: m.Error}
+			w.ch <- reply{err: m.Error}
 		}
 	}
 	l.mu.Unlock()
@@ -266,6 +291,13 @@ func (h *Hub) Status() Status {
 
 // Call asks the phone for op and returns what it answered. args may be nil.
 func (h *Hub) Call(ctx context.Context, op string, args json.RawMessage) (json.RawMessage, error) {
+	return h.CallStream(ctx, op, args, 0, nil)
+}
+
+// CallStream is Call for an answer that may take long and arrive in pieces: each piece of text the phone sends first
+// goes to chunk, and quiet is how long the phone may go without sending anything (zero means CallTimeout). The
+// answer is still the final reply.
+func (h *Hub) CallStream(ctx context.Context, op string, args json.RawMessage, quiet time.Duration, chunk func(string)) (json.RawMessage, error) {
 	l, err := h.linked(ctx)
 	if err != nil {
 		return nil, err
@@ -274,44 +306,66 @@ func (h *Hub) Call(ctx context.Context, op string, args json.RawMessage) (json.R
 	allowed := slices.Contains(l.info.Caps, op)
 	l.mu.Unlock()
 	if !allowed {
+		if op == OpModel {
+			return nil, errors.New("the phone's own model is not available: on the phone, open Talaria's Settings, then On-phone model, download a model and turn on \"Let the server use it\"")
+		}
 		return nil, fmt.Errorf("not allowed on the phone: the user has not switched this on (%s). They can turn it on in Talaria's Settings, under Your phone", op)
 	}
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
 	}
-	ch := make(chan reply, 1)
+	w := &waiter{ch: make(chan reply, 1), chunk: chunk, alive: make(chan struct{}, 1)}
 	l.mu.Lock()
 	l.next++
 	id := l.next
-	l.wait[id] = ch
+	l.wait[id] = w
 	l.mu.Unlock()
 	drop := func() { l.mu.Lock(); delete(l.wait, id); l.mu.Unlock() }
+	cancel := func() { // the phone can stop a model that is still writing
+		msg, _ := json.Marshal(map[string]any{"t": "cancel", "id": id})
+		l.conn.Send(msg)
+	}
 	msg, _ := json.Marshal(map[string]any{"t": "req", "id": id, "op": op, "args": args})
 	if err := l.conn.Send(msg); err != nil {
 		drop()
 		return nil, ErrNotConnected
 	}
-	limit := h.CallTimeout
+	limit := quiet
+	if limit <= 0 {
+		limit = h.CallTimeout
+	}
 	if limit <= 0 {
 		limit = 25 * time.Second
 	}
 	timer := time.NewTimer(limit)
 	defer timer.Stop()
-	select {
-	case r := <-ch:
-		if r.err != "" {
-			return nil, errors.New(r.err)
+	for {
+		select {
+		case r := <-w.ch:
+			if r.err != "" {
+				return nil, errors.New(r.err)
+			}
+			return r.data, nil
+		case <-w.alive:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(limit)
+		case <-l.done:
+			drop()
+			return nil, ErrNotConnected
+		case <-timer.C:
+			drop()
+			cancel()
+			return nil, errors.New("the phone did not answer in time")
+		case <-ctx.Done():
+			drop()
+			cancel()
+			return nil, ctx.Err()
 		}
-		return r.data, nil
-	case <-l.done:
-		drop()
-		return nil, ErrNotConnected
-	case <-timer.C:
-		drop()
-		return nil, errors.New("the phone did not answer in time")
-	case <-ctx.Done():
-		drop()
-		return nil, ctx.Err()
 	}
 }
 

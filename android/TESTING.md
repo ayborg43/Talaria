@@ -45,3 +45,13 @@ Found while testing: Android does not allow a service to be started from an upda
 17. **Agent files**: share an agent from the Tasks screen to another phone, and share a `.agent.md` file to Talaria from a file manager and from a chat app (some apps send it as a generic file and will not list Talaria).
 18. **Assistant**: choose Talaria as the Default digital assistant app, long-press the power button (or use the gesture), turn on "Use screenshot" and ask about a page in another app; check it opens quickly and nothing is sent until you press send. Check the Tile and shortcut for the clipboard, including with something copied from a password manager (it should refuse).
 19. **Task notice**: start a long task from the web app, press Home and watch the notice change; press Stop on it; do it again with quiet hours on (no notice) and with the app lock on (no Stop button).
+
+On-phone model (2026-12-12, 0.4.0): the emulator (Android 37, arm64, 4 cores for the server test, 1 for the first), SmolLM2 135M
+copied into the app's storage, and a local gateway whose only profile was `{"type": "phone"}`. Checked: the screen listing the
+five models with their sizes and the phone's memory; choosing the copied model; the chat's offline banner offering "Chat on this
+phone" with the saved server out of reach; a reply written piece by piece (with "û" intact) and Stop keeping what was written,
+marked "stopped"; the conversation kept in local_chat.json; the server answering "the phone is not connected" with nothing
+switched on; with "Let the server use it" on, a message in the server's chat answered by the phone's model and labelled
+"Answered by on-phone · phone". NOT checked: a real download from Hugging Face (the file was copied in), any of the 1B–3B
+models, speed, heat or memory on a real phone (the S23), a long server prompt that has to be shortened to fit, the server giving
+up after three quiet minutes (unit test only), and the model being let go of after two idle minutes.

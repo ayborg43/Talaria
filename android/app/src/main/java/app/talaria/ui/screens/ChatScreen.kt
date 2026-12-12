@@ -166,6 +166,7 @@ fun ChatScreen(
     onExternalErrorShown: () -> Unit,
     focusSignal: Int = 0,
     approvalSignal: Int = 0,
+    onLocalChat: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val uploading by repo.uploading.collectAsState()
@@ -286,7 +287,13 @@ fun ChatScreen(
         )
 
         AnimatedVisibility(conn !is Conn.Online && conn !is Conn.SignedOut, enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut()) {
-            Banner(Ti.WifiOff, (conn as? Conn.Offline)?.reason ?: "Connecting…", MaterialTheme.extra.brassSoft, MaterialTheme.extra.brassText)
+            val local = (androidx.compose.ui.platform.LocalContext.current.applicationContext as app.talaria.TalariaApp).local
+            val installed by local.installed.collectAsState()
+            val selected by local.selected.collectAsState()
+            // With a model on the phone, being offline is not the end of the conversation.
+            val canLocal = conn is Conn.Offline && local.offlineChat && selected != null && selected in installed
+            Banner(Ti.WifiOff, (conn as? Conn.Offline)?.reason ?: "Connecting…", MaterialTheme.extra.brassSoft, MaterialTheme.extra.brassText,
+                action = if (canLocal) ("Chat on this phone" to onLocalChat) else null)
         }
         AnimatedVisibility(paused, enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut()) {
             Banner(Ti.Pause, "Paused. It will not start anything on its own until you resume it in Settings.", MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant)
@@ -364,11 +371,12 @@ fun ChatScreen(
 }
 
 @Composable
-private fun Banner(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, container: Color, content: Color) {
+private fun Banner(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, container: Color, content: Color, action: Pair<String, () -> Unit>? = null) {
     Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), shape = MaterialTheme.shapes.medium, color = container) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(icon, null, Modifier.size(18.dp), tint = content)
-            Text(text, style = MaterialTheme.typography.bodySmall, color = content, maxLines = 3)
+            Text(text, style = MaterialTheme.typography.bodySmall, color = content, maxLines = 3, modifier = Modifier.weight(1f))
+            action?.let { (label, go) -> app.talaria.ui.components.TextButton(onClick = go) { Text(label) } }
         }
     }
 }
