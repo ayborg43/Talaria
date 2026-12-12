@@ -55,3 +55,14 @@ switched on; with "Let the server use it" on, a message in the server's chat ans
 "Answered by on-phone · phone". NOT checked: a real download from Hugging Face (the file was copied in), any of the 1B–3B
 models, speed, heat or memory on a real phone (the S23), a long server prompt that has to be shortened to fit, the server giving
 up after three quiet minutes (unit test only), and the model being let go of after two idle minutes.
+
+Tools and Termux (2026-12-12, 0.5.0): the emulator with 4 cores, Qwen 2.5 0.5B copied in, Termux 0.118.3 (GitHub build) with
+allow-external-apps set and the permission granted with `pm grant`. Checked: asked about the 2024 Ballon d'Or, the model searched
+the web and answered from the results (Rodri and Aitana Bonmatí); the Termux screen's "Try it" ran `uname -a`; asked to run
+`df -h`, the chat showed the exact command with Allow / Don't allow, ran it on Allow and gave the output back (the 0.5B model
+repeated it rather than summarising, and in a conversation that had another question earlier, answered that one instead);
+the server's `phone_run` from the phone's chat, with a stand-in model on a local gateway: the approval card showing the
+command, refused by the phone while its switch was off ("the user has not switched this on"), and run with the switch on
+(`aarch64`, exit code 0, back to the agent). NOT checked: a real phone, the 1.5B and 3B models with tools, `web_read` through
+the model, `phone_info` / `phone_read` / `phone_do` in the on-phone chat, a command that runs past the time limit, the
+permission asked through the app's button (it was granted with adb), and the F-Droid build of Termux.

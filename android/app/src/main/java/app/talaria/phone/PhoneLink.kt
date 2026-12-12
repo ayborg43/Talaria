@@ -138,6 +138,7 @@ class PhoneLink(private val ctx: Context, private val repo: Repo) {
         val op = m["op"]?.jsonPrimitive?.content.orEmpty()
         val args = (m["args"] as? JsonObject) ?: JsonObject(emptyMap())
         if (op == Op.MODEL) { serveModel(ws, id, args); return }
+        if (op == Op.COMMAND) { serveCommand(ws, id, args); return }
         scope.launch(Dispatchers.IO) {
             val result = runCatching {
                 if (op !in _ops.value) throw Refused("The person has not turned this on on their phone.")
@@ -186,6 +187,36 @@ class PhoneLink(private val ctx: Context, private val repo: Repo) {
                 if (r != null) put("data", buildJsonObject {
                     put("text", r.text); put("model", r.model); put("tokens_in", r.tokensIn); put("tokens_out", r.tokensOut); put("truncated", r.truncated)
                 }) else put("error", modelMessage(err!!))
+            })
+        }
+    }
+
+    /**
+     * The server's agent runs a command in Termux here. The person allowed it on the server, where it was shown written
+     * out; here only the switch is checked, and the command is handed to Termux as it came, with nothing added.
+     */
+    private fun serveCommand(ws: WebSocket, id: Long, args: JsonObject) {
+        modelJobs[id] = scope.launch(Dispatchers.IO) {
+            val cmd = args["command"]?.jsonPrimitive?.content.orEmpty()
+            send(ws, buildJsonObject { put("t", "chunk"); put("id", id); put("text", "") })
+            val r = when {
+                Op.COMMAND !in _ops.value -> null
+                cmd.isBlank() -> null
+                else -> app.talaria.local.Termux.run(ctx, cmd, 170_000)
+            }
+            modelJobs.remove(id)
+            val err = when {
+                Op.COMMAND !in _ops.value -> "The person has not let the server run commands on their phone."
+                cmd.isBlank() -> "The command was empty."
+                r!!.error.isNotBlank() -> r.error
+                else -> null
+            }
+            record(PhoneEvent(System.currentTimeMillis(), Op.COMMAND, err == null, cmd.take(60)))
+            send(ws, buildJsonObject {
+                put("t", "res"); put("id", id); put("ok", err == null)
+                if (err == null) put("data", buildJsonObject {
+                    put("stdout", r!!.stdout.take(20_000)); put("stderr", r.stderr.take(8_000)); r.exitCode?.let { put("exit_code", it) }
+                }) else put("error", err)
             })
         }
     }

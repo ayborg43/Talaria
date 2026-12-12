@@ -92,6 +92,7 @@ func RegisterTools(r *tool.Registry, h *Hub) {
 		},
 	})
 	registerDo(r, h)
+	registerRun(r, h)
 }
 
 func ask(ctx context.Context, h *Hub, op string, args json.RawMessage) (string, error) {

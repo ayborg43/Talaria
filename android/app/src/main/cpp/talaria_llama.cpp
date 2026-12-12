@@ -1,9 +1,11 @@
-// The bridge between the app and llama.cpp. One loaded model is one Engine; the app asks for one reply at a time.
-// Text crosses as UTF-8 bytes, never as JNI strings, whose "modified UTF-8" would break emoji and other characters
-// outside the basic plane.
+// The bridge between the app and llama.cpp. One loaded model is one Engine; the app asks for one reply at a time:
+// prepare() lays a conversation (and the tools the model may call) out in the model's own chat format, and generate()
+// writes the reply, which result() returns parsed: its text and any tool calls. Text crosses as UTF-8 bytes, never as
+// JNI strings, whose "modified UTF-8" would break emoji and other characters outside the basic plane.
 #include <jni.h>
 #include <android/log.h>
 #include <atomic>
+#include <memory>
 #include <string>
 #include <vector>
 #include <unistd.h>
@@ -28,6 +30,11 @@ struct Engine {
     std::vector<llama_token> cache;  // what is in the model's memory now, so a conversation that grows is not read again
     int n_ctx = 0;
     std::atomic<bool> stop{false};
+
+    // the conversation prepare() laid out, waiting for generate()
+    std::unique_ptr<common_chat_session> session;
+    std::vector<llama_token> prompt;
+    std::string result;  // the last reply, parsed, as JSON
 };
 
 void log_cb(ggml_log_level level, const char *text, void *) {
@@ -62,6 +69,20 @@ size_t unfinished_utf8(const std::string &s) {
 }
 
 Engine *E(jlong h) { return reinterpret_cast<Engine *>(h); }
+
+// The prompt as tokens. What the conversation's people and tools wrote (a web page, a command's output) is read as
+// plain text: a control token written inside it stays text, so it cannot end a turn or fake a tool call.
+std::vector<llama_token> tokenize_prompt(Engine *e, const common_chat_prompt &p) {
+    const llama_vocab *vocab = llama_model_get_vocab(e->model);
+    std::vector<llama_token> out;
+    for (const auto &part : p.parts) {
+        auto t = common_tokenize(vocab, part.text, false, !part.is_input);
+        out.insert(out.end(), t.begin(), t.end());
+    }
+    llama_token bos = llama_vocab_bos(vocab);
+    if (llama_vocab_get_add_bos(vocab) && bos != LLAMA_TOKEN_NULL && (out.empty() || out[0] != bos)) out.insert(out.begin(), bos);
+    return out;
+}
 
 }  // namespace
 
@@ -107,6 +128,7 @@ extern "C" JNIEXPORT void JNICALL
 Java_app_talaria_local_LlamaNative_free(JNIEnv *, jclass, jlong h) {
     Engine *e = E(h);
     if (!e) return;
+    e->session.reset();
     e->tmpls.reset();
     llama_free(e->ctx);
     llama_model_free(e->model);
@@ -123,59 +145,63 @@ Java_app_talaria_local_LlamaNative_describe(JNIEnv *env, jclass, jlong h) {
     return env->NewStringUTF(buf);
 }
 
-// format lays a conversation out the way the model was trained to read it, using the chat template in its file.
-extern "C" JNIEXPORT jbyteArray JNICALL
-Java_app_talaria_local_LlamaNative_format(JNIEnv *env, jclass, jlong h, jobjectArray roles, jobjectArray contents) {
-    Engine *e = E(h);
-    common_chat_templates_inputs in;
-    jsize n = env->GetArrayLength(roles);
-    for (jsize i = 0; i < n; i++) {
-        auto r = (jbyteArray) env->GetObjectArrayElement(roles, i);
-        auto c = (jbyteArray) env->GetObjectArrayElement(contents, i);
-        common_chat_msg m;
-        m.role = bytes(env, r);
-        m.content = bytes(env, c);
-        in.messages.push_back(m);
-        env->DeleteLocalRef(r);
-        env->DeleteLocalRef(c);
-    }
-    in.add_generation_prompt = true;
-    in.enable_thinking = false;  // a small model's thinking costs the person minutes; ask for the answer
-    for (bool jinja : {true, false}) {
-        in.use_jinja = jinja;
-        try {
-            return to_java(env, common_chat_templates_apply(e->tmpls.get(), in).prompt.str());
-        } catch (const std::exception &ex) {
-            LOGE("template (%s): %s", jinja ? "jinja" : "built-in", ex.what());
-        }
-    }
-    return nullptr;
-}
-
+// prepare lays out a conversation (OpenAI-style messages as JSON: role, content, tool_calls, tool_call_id) with the
+// tools the model may call (OpenAI-style tool list as JSON, or empty), in the model's own chat format. It returns how
+// many tokens that came to, or -1 when the model's template could not take it.
 extern "C" JNIEXPORT jint JNICALL
-Java_app_talaria_local_LlamaNative_count(JNIEnv *env, jclass, jlong h, jbyteArray text) {
-    return (jint) common_tokenize(E(h)->ctx, bytes(env, text), true, true).size();
+Java_app_talaria_local_LlamaNative_prepare(JNIEnv *env, jclass, jlong h, jbyteArray jmessages, jbyteArray jtools) {
+    Engine *e = E(h);
+    e->session.reset();
+    e->prompt.clear();
+    std::string tools_text = bytes(env, jtools);
+    try {
+        common_chat_templates_inputs in;
+        in.messages = common_chat_msgs_parse_oaicompat(common_json::parse(bytes(env, jmessages)));
+        if (!tools_text.empty()) {
+            in.tools = common_chat_tools_parse_oaicompat(common_json::parse(tools_text));
+            in.tool_choice = COMMON_CHAT_TOOL_CHOICE_AUTO;
+            in.parallel_tool_calls = false;  // one call at a time: a small model does better, and each is shown to the person
+        }
+        in.add_generation_prompt = true;
+        in.enable_thinking = false;  // a small model's thinking costs the person minutes; ask for the answer
+        in.use_jinja = true;
+        e->session = std::make_unique<common_chat_session>(e->tmpls.get(), llama_model_get_vocab(e->model), in);
+        e->prompt = tokenize_prompt(e, e->session->prompt());
+        return (jint) e->prompt.size();
+    } catch (const std::exception &ex) {
+        LOGE("prepare: %s", ex.what());
+        e->session.reset();
+        return -1;
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_app_talaria_local_LlamaNative_stop(JNIEnv *, jclass, jlong h) { E(h)->stop = true; }
 
-// generate writes the model's reply to prompt, handing each finished piece of text to sink.onPiece(byte[]), which
-// returns false to stop. It returns {tokens read, tokens written, 1 if it stopped at the limit, error}: error 0 is
-// none, 1 a failure in the model, 2 a prompt too long for the context.
+// result is the last reply, parsed: {"content": ..., "tool_calls": [{"function": {"name", "arguments"}}]}.
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_app_talaria_local_LlamaNative_result(JNIEnv *env, jclass, jlong h) { return to_java(env, E(h)->result); }
+
+// generate writes the reply to what prepare() laid out, handing each new piece of its visible text to
+// sink.onPiece(byte[]), which returns false to stop. It returns {tokens read, tokens written, 1 if it stopped at the
+// limit, error}: error 0 is none, 1 a failure in the model, 2 a prompt too long for the context, 3 nothing prepared.
 extern "C" JNIEXPORT jintArray JNICALL
-Java_app_talaria_local_LlamaNative_generate(JNIEnv *env, jclass, jlong h, jbyteArray jprompt, jint max_tokens, jfloat temp, jobject sink) {
+Java_app_talaria_local_LlamaNative_generate(JNIEnv *env, jclass, jlong h, jint max_tokens, jfloat temp, jobject sink) {
     Engine *e = E(h);
     e->stop = false;
+    e->result = "{}";
     jint out[4] = {0, 0, 0, 0};
     auto done = [&]() {
         jintArray a = env->NewIntArray(4);
         env->SetIntArrayRegion(a, 0, 4, out);
         return a;
     };
+    if (!e->session) {
+        out[3] = 3;
+        return done();
+    }
     jmethodID on_piece = env->GetMethodID(env->GetObjectClass(sink), "onPiece", "([B)Z");
-
-    std::vector<llama_token> toks = common_tokenize(e->ctx, bytes(env, jprompt), true, true);
+    const std::vector<llama_token> &toks = e->prompt;
     out[0] = (jint) toks.size();
     if ((int) toks.size() + 4 >= e->n_ctx) {
         out[3] = 2;
@@ -210,9 +236,16 @@ Java_app_talaria_local_LlamaNative_generate(JNIEnv *env, jclass, jlong h, jbyteA
 
     common_params_sampling sp;
     sp.temp = temp;
+    e->session->apply_sampling(sp);  // with tools: the grammar that keeps a tool call well formed, once one starts
     common_sampler *smpl = common_sampler_init(e->model, sp);
+    if (!smpl) {
+        out[3] = 1;
+        return done();
+    }
     const llama_vocab *vocab = llama_model_get_vocab(e->model);
-    std::string pending;
+    const auto &stops = e->session->additional_stops();
+    std::string raw, pending_text, sent;  // all written; what waits for a character to finish; visible text sent so far
+    common_chat_input pending;
     int written = 0;
     for (; written < max_tokens; written++) {
         if (e->stop) break;
@@ -224,18 +257,32 @@ Java_app_talaria_local_LlamaNative_generate(JNIEnv *env, jclass, jlong h, jbyteA
         common_sampler_accept(smpl, id, true);
         if (llama_vocab_is_eog(vocab, id)) break;
 
-        pending += common_token_to_piece(e->ctx, id, false);
-        size_t hold = unfinished_utf8(pending);
-        if (pending.size() > hold) {
-            std::string ready = pending.substr(0, pending.size() - hold);
-            pending.erase(0, pending.size() - hold);
-            jbyteArray piece = to_java(env, ready);
-            jboolean more = env->CallBooleanMethod(sink, on_piece, piece);
-            env->DeleteLocalRef(piece);
-            if (env->ExceptionCheck() || !more) {
-                env->ExceptionClear();
-                e->stop = true;
+        std::string piece = common_token_to_piece(e->ctx, id, true);  // control tokens too: they mark a tool call
+        raw += piece;
+        pending.append(piece, id);
+        pending_text += piece;
+        bool stopped = false;
+        for (const auto &s : stops) {
+            if (!s.empty() && raw.size() >= s.size() && raw.compare(raw.size() - s.size(), s.size(), s) == 0) stopped = true;
+        }
+        if (!stopped && unfinished_utf8(pending_text) == 0) {
+            try {
+                const common_chat_msg &msg = e->session->feed(pending);
+                if (msg.content.size() > sent.size() && msg.content.compare(0, sent.size(), sent) == 0) {
+                    jbyteArray a = to_java(env, msg.content.substr(sent.size()));
+                    jboolean more = env->CallBooleanMethod(sink, on_piece, a);
+                    env->DeleteLocalRef(a);
+                    if (env->ExceptionCheck() || !more) {
+                        env->ExceptionClear();
+                        e->stop = true;
+                    }
+                    sent = msg.content;
+                }
+            } catch (const std::exception &ex) {
+                LOGE("parse: %s", ex.what());
             }
+            pending = common_chat_input();
+            pending_text.clear();
         }
 
         batch.clear();
@@ -245,9 +292,22 @@ Java_app_talaria_local_LlamaNative_generate(JNIEnv *env, jclass, jlong h, jbyteA
             break;
         }
         e->cache.push_back(id);
+        if (stopped) break;
     }
     if (written >= max_tokens) out[2] = 1;
     out[1] = written;
     common_sampler_free(smpl);
+
+    common_json r = common_json::object();
+    try {
+        const common_chat_msg &msg = e->session->finish(pending);
+        r = msg.to_json_oaicompat();
+    } catch (const std::exception &ex) {
+        LOGE("parse at the end: %s", ex.what());
+        r["role"] = "assistant";
+        r["content"] = raw;  // the model's words as written, so nothing is lost
+    }
+    e->result = r.dump_safe();
+    e->session.reset();
     return done();
 }

@@ -456,7 +456,7 @@ private fun staffCost(pg: ProjectPageDto, profiles: List<String>): Pair<Double, 
     var total = 0.0
     var known = true
     for (prof in profiles) {
-        val m = if (prof.isEmpty()) pg.models.firstOrNull() else pg.models.firstOrNull { it.name == prof }
+        val m = if (prof.isEmpty()) (pg.models.firstOrNull { !it.no_tools } ?: pg.models.firstOrNull()) else pg.models.firstOrNull { it.name == prof }
         if (m == null || !m.priced) { known = false; continue }
         total += m.session * pg.sessions_per_day
     }
@@ -579,7 +579,7 @@ private fun TeamTab(repo: Repo, pg: ProjectPageDto, onChanged: () -> Unit) {
                             Gap(6.dp)
                             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 pg.models.forEach { m ->
-                                    FilterChip(selected = x.profile == m.name, onClick = { proposal = prop.toMutableList().also { it[i] = x.copy(profile = m.name) } }, label = { Text(m.name) })
+                                    FilterChip(selected = x.profile == m.name, onClick = { proposal = prop.toMutableList().also { it[i] = x.copy(profile = m.name) } }, label = { Text(if (m.no_tools) "${m.name} · no tools" else m.name) })
                                 }
                             }
                         }

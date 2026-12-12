@@ -39,6 +39,7 @@ import app.talaria.TalariaApp
 import app.talaria.local.Catalog
 import app.talaria.local.Fetch
 import app.talaria.local.LocalModel
+import app.talaria.local.Termux
 import app.talaria.phone.Op
 import app.talaria.ui.components.Button
 import app.talaria.ui.components.ErrorNote
@@ -68,6 +69,7 @@ fun LocalModelScreen(onBack: () -> Unit, onChat: () -> Unit, modifier: Modifier 
     val ops by app.phone.ops.collectAsState()
     val scope = rememberCoroutineScope()
     var offline by remember { mutableStateOf(local.offlineChat) }
+    var web by remember { mutableStateOf(local.webLookup) }
     var ctxSize by remember { mutableStateOf(local.contextSize) }
     var threads by remember { mutableStateOf(local.threads) }
     val ram = remember {
@@ -151,6 +153,24 @@ fun LocalModelScreen(onBack: () -> Unit, onChat: () -> Unit, modifier: Modifier 
             }
 
             item {
+                SectionTitle("What it may use in the on-phone chat")
+                Panel(Modifier.fillMaxWidth()) {
+                    Column {
+                        ToggleRow("Look things up on the internet", "It may search the web (with DuckDuckGo, which sees the search words) and read pages, straight from this phone. A small model gets things wrong, so it says where a fact came from.", web) { web = it; local.webLookup = it }
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Text(
+                            "It may also use what you have switched on under Your phone (calendar, contacts, an alarm or a timer…). Anything that does something on the phone is put to you first.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                }
+                Gap(4.dp)
+                Text("Tools need a model trained for them: Qwen 2.5 (0.5B to try, 1.5B to use) or Llama 3.2 3B. The others usually ignore them.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+            }
+
+            item { TermuxPanel(app, ops) }
+
+            item {
                 SectionTitle("How much it reads at once")
                 Text("A longer memory lets it read more of a conversation, and uses more of the phone's memory.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
                 Gap(6.dp)
@@ -181,6 +201,7 @@ fun LocalChatScreen(onBack: () -> Unit, onSetup: () -> Unit, modifier: Modifier 
     val writing by chat.writing.collectAsState()
     val busy by app.local.busy.collectAsState()
     val installed by app.local.installed.collectAsState()
+    val approval by chat.approval.collectAsState()
     var text by remember { mutableStateOf("") }
     val list = rememberLazyListState()
     LaunchedEffect(msgs.size, writing?.length) { val n = msgs.size + (if (writing != null) 1 else 0); if (n > 0) list.scrollToItem(n) }
@@ -204,13 +225,29 @@ fun LocalChatScreen(onBack: () -> Unit, onSetup: () -> Unit, modifier: Modifier 
             item {
                 Text(
                     if (installed.isEmpty() || app.local.current == null) "No model is on this phone yet. Download one first (it is a large file, so Wi-Fi is best)."
-                    else "This conversation runs on this phone and stays here. The model has no internet and no tools, and makes more mistakes than your server's models.",
+                    else "This conversation runs on this phone and stays here. " + (if (app.local.webLookup) "The model may look things up on the internet, and asks you before it does anything on the phone. " else "") + "It makes more mistakes than your server's models.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp),
                 )
                 if (app.local.current == null) Button(onClick = onSetup) { Text("Choose a model") }
             }
             items(msgs) { m -> Bubble(m.role, m.text, m.note) }
             writing?.let { w -> item { Bubble("assistant", w.ifBlank { if (busy == "Loading") "Loading the model…" else "…" }, "") } }
+            approval?.let { a ->
+                item {
+                    Panel(Modifier.fillMaxWidth(), tint = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("The model wants to", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Gap(4.dp)
+                            Text(a.words, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
+                            Gap(10.dp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { chat.answer(true) }) { Text("Allow") }
+                                SecondaryButton(onClick = { chat.answer(false) }) { Text("Don't allow") }
+                            }
+                        }
+                    }
+                }
+            }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text("Ask the phone's model") }, maxLines = 5, enabled = app.local.current != null)
@@ -226,6 +263,7 @@ private fun Bubble(role: String, text: String, note: String) {
     Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
         when (role) {
             "error" -> ErrorNote(text)
+            "step" -> Text("· $text", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
             else -> Surface(
                 shape = MaterialTheme.shapes.large,
                 color = if (mine) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -238,4 +276,47 @@ private fun Bubble(role: String, text: String, note: String) {
             }
         }
     }
+}
+
+
+/** Termux: the Linux command line for Android, which the on-phone chat and the server may hand commands to. */
+@Composable
+private fun TermuxPanel(app: TalariaApp, ops: Set<String>) {
+    val ctx = LocalContext.current
+    var tick by remember { mutableStateOf(0) }  // looked at again after the permission is answered
+    val missing = remember(tick) { Termux.missing(ctx) }
+    var chatOn by remember { mutableStateOf(app.local.termux) }
+    var test by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { tick++ }
+    LaunchedEffect(Unit) { tick++ }
+    SectionTitle("Commands in Termux")
+    Panel(Modifier.fillMaxWidth()) {
+        Column {
+            Text(
+                "Termux is a free Linux command line for Android (from F-Droid or GitHub). With it, the on-phone chat and your server can run commands on this phone, such as python or curl. You approve every command before it runs, and it can only reach what Termux can.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
+            )
+            if (missing != null) {
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+                    ErrorNote(missing)
+                    Gap(8.dp)
+                    if (Termux.installed(ctx)) SecondaryButton(onClick = { ask.launch(Termux.PERMISSION) }) { Text("Allow Talaria to use Termux") }
+                    Gap(6.dp)
+                    Text("Once, in Termux, run:\nmkdir -p ~/.termux && echo 'allow-external-apps = true' >> ~/.termux/termux.properties", style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
+                }
+            } else {
+                ToggleRow("The on-phone chat may run commands", "Each command is shown to you, and runs only if you allow it.", chatOn) { chatOn = it; app.local.termux = it }
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                ToggleRow("Your server may run commands here", "Its agent may hand a command to this phone (phone_run). The server asks you first, every time, with the command written out.", Op.COMMAND in ops) { on ->
+                    app.phone.setOps(if (on) ops + Op.COMMAND else ops - Op.COMMAND)
+                }
+                Column(Modifier.padding(16.dp)) {
+                    SecondaryButton(onClick = { test = "Running…"; scope.launch { test = Termux.run(ctx, "uname -a; echo; whoami").words() } }) { Text("Try it: uname -a") }
+                    test?.let { Gap(8.dp); Text(it, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)) }
+                }
+            }
+        }
+    }
+    Gap(24.dp)
 }

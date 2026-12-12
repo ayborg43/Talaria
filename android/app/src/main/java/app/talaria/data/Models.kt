@@ -262,7 +262,7 @@ data class HireDto(
 )
 
 /** A model profile staff can be given, with what a work session on it roughly costs. */
-@Serializable data class StaffModelDto(val name: String = "", val session: Double = 0.0, val priced: Boolean = false)
+@Serializable data class StaffModelDto(val name: String = "", val session: Double = 0.0, val priced: Boolean = false, val no_tools: Boolean = false)
 
 @Serializable
 data class ProjectPageDto(

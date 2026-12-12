@@ -79,6 +79,13 @@ generation and the best one is loaded at run time, so native libraries are unpac
 about 8 MB to the APK. Models are not in the APK: the person downloads one from Hugging Face on the On-phone model screen, into
 the app's own storage. `local/LocalModel.kt` loads it only while it answers and lets go of it after two idle minutes.
 
+The native side lays a conversation out with llama.cpp's chat session (`common_chat_session`), which also writes the tool list
+into the model's own format, holds a tool call to its grammar once one starts, and parses what was written back into text and
+tool calls. Text that came from outside (a web page, a command's output) is tokenized without special tokens, so it cannot
+pose as a turn of the conversation. `local/LocalChat.kt` runs the loop (at most six steps, one call at a time);
+`local/LocalTools.kt` holds the tools, `local/WebLook.kt` the search and page reading, `local/Termux.kt` the RUN_COMMAND
+intent and its result.
+
 ## Layout
 
 ```

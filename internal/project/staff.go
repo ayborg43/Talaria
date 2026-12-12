@@ -23,6 +23,9 @@ type Model struct {
 	About   string  `json:"about,omitempty"`
 	Session float64 `json:"session"` // dollars, a rough figure for one work session
 	Priced  bool    `json:"priced"`
+	// NoTools marks the model on the person's phone: it writes text and can use no tools, so it is never picked by
+	// weight, and is given to a staff member only when the person chooses it for them.
+	NoTools bool `json:"no_tools,omitempty"`
 }
 
 // SessionsPerDay is how many work sessions a staff member is taken to have in a day, for the estimate: a plan, the
@@ -75,8 +78,9 @@ func (st *Staffing) models() []Model {
 // default comes first); otherwise routine work gets the cheapest priced profile and demanding work the dearest,
 // taken as the strongest.
 func Pick(models []Model, weight string) string {
+	models = slices.DeleteFunc(slices.Clone(models), func(m Model) bool { return m.NoTools })
 	if len(models) == 0 {
-		return ""
+		return "" // none that can use tools: the staff member follows the chat's model
 	}
 	var priced []Model
 	for _, m := range models {

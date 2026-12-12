@@ -25,6 +25,8 @@ const (
 	// OpModel is the language model on the phone itself, which the gateway may ask for a reply (a profile of type "phone").
 	// It is neither a read nor a write: what goes down is a conversation, and what comes back is the model's text.
 	OpModel = "model"
+	// OpCommand runs a command in Termux on the phone (phone_run). The person approves each one on the server.
+	OpCommand = "command"
 )
 
 // What the phone can be asked to do (phone_do). Each is its own switch on the phone, off until the person turns it on,
@@ -42,7 +44,7 @@ const (
 var Writes = []string{OpAlarm, OpTimer, OpReminder, OpMap, OpSMSDraft}
 
 // Ops lists every operation, in the order the phone's settings show them.
-var Ops = append([]string{OpStatus, OpLocation, OpContacts, OpCalendar, OpNotifications, OpTriggers}, append(slices.Clone(Writes), OpModel)...)
+var Ops = append([]string{OpStatus, OpLocation, OpContacts, OpCalendar, OpNotifications, OpTriggers}, append(slices.Clone(Writes), OpModel, OpCommand)...)
 
 // ErrNotConnected is what a tool gets when no phone is linked.
 var ErrNotConnected = errors.New("the phone is not connected. Talaria on the phone keeps a link while its alerts are on; opening the app brings it back")

@@ -190,3 +190,28 @@ func TestHiringFromTheChatShowsTheWholeRosterFirst(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestThePhonesModelIsNeverPickedByWeight(t *testing.T) {
+	models := []Model{
+		{Name: "phone", Session: 0, Priced: true, NoTools: true},
+		{Name: "cheap", Session: 0.01, Priced: true},
+		{Name: "strong", Session: 0.5, Priced: true},
+	}
+	if got := Pick(models, Routine); got != "cheap" {
+		t.Fatalf("routine got %s", got)
+	}
+	if got := Pick(models, Demanding); got != "strong" {
+		t.Fatalf("demanding got %s", got)
+	}
+	if got := Pick(models[:1], Routine); got != "" {
+		t.Fatalf("with only the phone, got %q", got)
+	}
+	st := &Staffing{Models: func() []Model { return models }}
+	team, err := st.Roster(Project{ID: "p1", Name: "P"}, nil, []Hire{{Role: "Writer", Name: "Wes", Instructions: "Write.", Profile: "phone"}, {Role: "Researcher", Name: "Ravi", Instructions: "Look.", Weight: Routine}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if team[0].Profile != "phone" || team[1].Profile != "cheap" {
+		t.Fatalf("chosen %q, by weight %q", team[0].Profile, team[1].Profile)
+	}
+}

@@ -16,6 +16,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
@@ -36,6 +38,8 @@ object Catalog {
             "A little larger and better at following instructions; a little slower."),
         ModelChoice("llama32-3b", "Llama 3.2 3B", "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf", 2_019_377_696,
             "The most capable here, and the slowest: about 2.5 GB of memory while it answers. For phones with 8 GB or more."),
+        ModelChoice("qwen25-0.5b", "Qwen 2.5 0.5B", "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf", 491_400_032,
+            "The smallest that can use tools (web lookup, the phone, Termux). Fast, and often wrong: for trying tools."),
         ModelChoice("smollm2-135m", "SmolLM2 135M (test)", "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf", 144_811_360,
             "Tiny and fast, and not very clever: for trying that everything works."),
     )
@@ -48,8 +52,21 @@ sealed interface Fetch {
     data class Failed(val id: String, val why: String) : Fetch
 }
 
-/** What the model wrote, and what it counted. */
-data class LocalReply(val text: String, val tokensIn: Int, val tokensOut: Int, val truncated: Boolean, val model: String)
+/** A tool call the model wrote: [arguments] is JSON text. */
+data class ToolCall(val id: String, val name: String, val arguments: String)
+
+/** One turn of a conversation, as the model is given it. */
+data class Turn(val role: String, val content: String, val toolCalls: List<ToolCall> = emptyList(), val toolCallId: String = "") {
+    fun json(): JSONObject = JSONObject().put("role", role).put("content", content).apply {
+        if (toolCalls.isNotEmpty()) put("tool_calls", JSONArray().also { a ->
+            toolCalls.forEach { c -> a.put(JSONObject().put("id", c.id).put("type", "function").put("function", JSONObject().put("name", c.name).put("arguments", c.arguments))) }
+        })
+        if (toolCallId.isNotEmpty()) put("tool_call_id", toolCallId)
+    }
+}
+
+/** What the model wrote (its text, and any tool calls), and what it counted. */
+data class LocalReply(val text: String, val tokensIn: Int, val tokensOut: Int, val truncated: Boolean, val model: String, val toolCalls: List<ToolCall> = emptyList())
 
 class LocalModelException(message: String) : Exception(message)
 
@@ -84,6 +101,14 @@ class LocalModel(private val ctx: Context) {
     var threads: Int
         get() = prefs.getInt("threads", defaultThreads())
         set(v) { prefs.edit().putInt("threads", v).apply(); scope.launch { unload() } }
+    /** Whether the on-phone chat may search and read the web. */
+    var webLookup: Boolean
+        get() = prefs.getBoolean("web", true)
+        set(v) { prefs.edit().putBoolean("web", v).apply() }
+    /** Whether the on-phone chat may run commands in Termux (each one still asked). */
+    var termux: Boolean
+        get() = prefs.getBoolean("termux", false)
+        set(v) { prefs.edit().putBoolean("termux", v).apply() }
     /** Whether the chat offers the phone's model while the server cannot be reached. */
     var offlineChat: Boolean
         get() = prefs.getBoolean("offline", true)
@@ -171,11 +196,16 @@ class LocalModel(private val ctx: Context) {
     private var idleJob: Job? = null
     @Volatile private var writing = false
 
+    /** Writes a reply to plain [messages] (role to text, system first), with no tools. */
+    suspend fun reply(messages: List<Pair<String, String>>, maxTokens: Int = 768, onPiece: (String) -> Unit = {}): LocalReply =
+        reply(messages.map { Turn(it.first, it.second) }, null, maxTokens, onPiece)
+
     /**
-     * Writes a reply to [messages] (role to text, system first). [onPiece] is told each piece as it comes. Only one
-     * reply is written at a time; another caller waits its turn.
+     * Writes the next turn of [turns] (system first). [tools] is an OpenAI-style tool list the model may call, or null.
+     * [onPiece] is told each piece of the visible text as it comes. Only one reply is written at a time; another caller
+     * waits its turn.
      */
-    suspend fun reply(messages: List<Pair<String, String>>, maxTokens: Int = 768, onPiece: (String) -> Unit = {}): LocalReply = lock.withLock {
+    suspend fun reply(turns: List<Turn>, tools: JSONArray?, maxTokens: Int = 768, onPiece: (String) -> Unit = {}): LocalReply = lock.withLock {
         val m = current ?: throw LocalModelException("No model is on this phone yet: download one in Settings, On-phone model.")
         if (!supported || !LlamaNative.ensure(ctx.applicationInfo.nativeLibraryDir)) throw LocalModelException("This phone cannot run the model (it needs a 64-bit Arm processor).")
         idleJob?.cancel()
@@ -190,23 +220,31 @@ class LocalModel(private val ctx: Context) {
                 }
                 _busy.value = "Writing"
                 val h = handle
-                val budget = LlamaNative.contextSize(h) - maxTokens.coerceAtMost(LlamaNative.contextSize(h) / 2)
-                val prompt = fit(h, messages, budget)
+                val room = LlamaNative.contextSize(h)
+                val max = maxTokens.coerceAtMost(room / 2)
+                fit(h, turns, tools, room - max)
                 writing = true
                 val job = coroutineContext[Job]
-                val out = StringBuilder()
-                val res = LlamaNative.generate(h, prompt, maxTokens.coerceAtMost(LlamaNative.contextSize(h) / 2), 0.4f) { bytes ->
-                    val s = String(bytes, Charsets.UTF_8)
-                    out.append(s)
-                    onPiece(s)
+                val res = LlamaNative.generate(h, max, 0.4f) { bytes ->
+                    onPiece(String(bytes, Charsets.UTF_8))
                     job?.isActive != false  // a caller that gave up stops the writing
                 }
                 writing = false
                 when (res[3]) {
                     1 -> throw LocalModelException("The model failed while writing.")
                     2 -> throw LocalModelException("The conversation is too long for the model's memory.")
+                    3 -> throw LocalModelException("${m.name} could not lay this conversation out in its own format.")
                 }
-                LocalReply(clean(out.toString()), res[0], res[1], res[2] == 1, m.name)
+                val out = runCatching { JSONObject(String(LlamaNative.result(h), Charsets.UTF_8)) }.getOrDefault(JSONObject())
+                val calls = out.optJSONArray("tool_calls")?.let { a ->
+                    (0 until a.length()).mapNotNull { i ->
+                        val f = a.optJSONObject(i)?.optJSONObject("function") ?: return@mapNotNull null
+                        val args = f.opt("arguments")?.let { if (it is JSONObject) it.toString() else it.toString() }.orEmpty().ifBlank { "{}" }
+                        ToolCall(a.optJSONObject(i)?.optString("id").orEmpty().ifBlank { "call_$i" }, f.optString("name"), args)
+                    }.filter { it.name.isNotBlank() }
+                }.orEmpty()
+                val text = if (out.isNull("content")) "" else out.optString("content")
+                LocalReply(clean(text), res[0], res[1], res[2] == 1, m.name, calls)
             }
         } finally {
             writing = false
@@ -227,30 +265,35 @@ class LocalModel(private val ctx: Context) {
     }
 
     /**
-     * The conversation laid out for the model, shortened until it fits in [budget] tokens: older turns are dropped
-     * first (the system prompt and the newest turn are kept), and a system prompt still too long is cut.
+     * Lays the conversation out for the model, shortened until it fits in [budget] tokens: the oldest exchanges are
+     * dropped first (the system prompt and the newest question are kept, with what followed it), then the longest
+     * text is cut. A model whose format cannot take tools is laid out without them.
      */
-    private fun fit(h: Long, messages: List<Pair<String, String>>, budget: Int): ByteArray {
-        var list = messages
-        var system = list.firstOrNull()?.takeIf { it.first == "system" }
-        var rest = if (system != null) list.drop(1) else list
-        repeat(64) {
-            list = listOfNotNull(system) + rest
-            val p = render(h, list)
-            if (LlamaNative.count(h, p) <= budget) return p
+    private fun fit(h: Long, turns: List<Turn>, tools: JSONArray?, budget: Int) {
+        val system = turns.firstOrNull()?.takeIf { it.role == "system" }
+        var rest = if (system != null) turns.drop(1) else turns
+        var sys = system
+        var toolText = tools?.takeIf { it.length() > 0 }?.toString().orEmpty()
+        repeat(80) {
+            val list = listOfNotNull(sys) + rest
+            val n = LlamaNative.prepare(h, JSONArray().also { a -> list.forEach { a.put(it.json()) } }.toString().toByteArray(), toolText.toByteArray())
+            if (n < 0) {
+                if (toolText.isNotEmpty()) { toolText = ""; return@repeat }  // this model's format has no place for tools
+                throw LocalModelException("The model's chat format could not take this conversation.")
+            }
+            if (n <= budget) return
+            val users = rest.indices.filter { rest[it].role == "user" }
+            val longest = (listOfNotNull(sys) + rest).maxByOrNull { it.content.length }
             when {
-                rest.size > 1 -> rest = rest.drop(if (rest.size > 2) 2 else 1)  // a user turn and its answer go together
-                system != null && system!!.second.length > 400 -> system = system!!.first to system!!.second.take(system!!.second.length / 2)
-                rest.isNotEmpty() && rest[0].second.length > 400 -> rest = listOf(rest[0].first to rest[0].second.takeLast(rest[0].second.length / 2))
-                else -> return p
+                users.size > 1 -> rest = rest.drop(users[1])  // the oldest exchange, with its tool calls and results
+                longest != null && longest.content.length > 400 -> {
+                    val cut = longest.copy(content = longest.content.take(longest.content.length / 2) + "\n[cut to fit]")
+                    if (longest === sys) sys = cut else rest = rest.map { if (it === longest) cut else it }
+                }
+                else -> return  // as short as it goes: generate says if it is still too long
             }
         }
-        return render(h, list)
     }
-
-    private fun render(h: Long, list: List<Pair<String, String>>): ByteArray =
-        LlamaNative.format(h, list.map { it.first.toByteArray() }.toTypedArray(), list.map { it.second.toByteArray() }.toTypedArray())
-            ?: list.joinToString("\n") { "${it.first}: ${it.second}" }.plus("\nassistant:").toByteArray()
 
     companion object {
         const val IDLE_MS = 120_000L

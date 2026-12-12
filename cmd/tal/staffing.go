@@ -35,7 +35,12 @@ func projectStaffing(c *cli, agents *persona.Store, b *chat.Backends) *project.S
 					continue
 				}
 				cost, priced := c.ledger.SessionCost(name, prices)
-				out = append(out, project.Model{Name: name, About: be.Desc + modelNote(c.cfg, c.health, name), Session: cost, Priced: priced})
+				m := project.Model{Name: name, About: be.Desc + modelNote(c.cfg, c.health, name), Session: cost, Priced: priced}
+				if c.cfg.Profiles[name].Type == provider.TypePhone {
+					m.NoTools = true
+					m.About += ". The model on the person's phone: no tools, writes text only"
+				}
+				out = append(out, m)
 			}
 			return out
 		}

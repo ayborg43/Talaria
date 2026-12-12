@@ -20,7 +20,7 @@ class TalariaApp : Application() {
     val voice: app.talaria.voice.VoiceController by lazy { app.talaria.voice.VoiceController(this, repo) }
     /** The model on this phone, loaded only while it is answering. */
     val local: app.talaria.local.LocalModel by lazy { app.talaria.local.LocalModel(this) }
-    val localChat: app.talaria.local.LocalChat by lazy { app.talaria.local.LocalChat(this, local) }
+    val localChat: app.talaria.local.LocalChat by lazy { app.talaria.local.LocalChat(this, local, app.talaria.local.LocalTools(this, local) { phone.ops.value }) }
 
     override fun onCreate() {
         super.onCreate()

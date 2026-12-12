@@ -23,6 +23,8 @@
          This is an ordinary permission. Talaria has no permission to send texts, place calls or change the calendar: a text is only written out
          and a reminder only filled in, for the person to send or save. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- Lets Talaria hand a command to Termux, the Linux command line for Android, when the person allows it. -->
+    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
 
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -31,6 +33,7 @@
     <!-- Lets the app see whether this phone has a speech recognizer (Android 11 and later hide other apps' services). -->
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <package android:name="com.termux" />
     </queries>
 
     <application

@@ -56,6 +56,8 @@ object Op {
     val writes = listOf(ALARM, TIMER, REMINDER, MAP, SMS_DRAFT)
     /** Neither a read nor a write: the server may ask the model on this phone for a reply (Settings, On-phone model). */
     const val MODEL = "model"
+    /** The server may hand a command to Termux on this phone (phone_run); the server asks the person each time. */
+    const val COMMAND = "command"
     val all = listOf(STATUS, LOCATION, CONTACTS, CALENDAR, NOTIFICATIONS, TRIGGERS) + writes
 }
 
@@ -75,6 +77,7 @@ object PhoneOps {
     fun permitted(ctx: Context, op: String): Boolean = when (op) {
         Op.NOTIFICATIONS -> PhoneNotificationListener.enabled(ctx)
         Op.MODEL -> (ctx.applicationContext as app.talaria.TalariaApp).local.current != null
+        Op.COMMAND -> app.talaria.local.Termux.ready(ctx)
         else -> permissions(op).let { p -> p.isEmpty() || p.any { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED } }
     }
 

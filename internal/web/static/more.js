@@ -3186,7 +3186,7 @@ setInterval(() => {
 // ---------- a project's staff ----------
 // Staff are agents on one project's payroll: each has a role and a model, does the cards it is given on the project's
 // board, and is hired only from a roster the person has seen. A proposal hires nobody until Hire is pressed.
-function staffModel(pg, prof) { const ms = pg.models || []; return prof ? ms.find((m) => m.name === prof) : ms[0]; }
+function staffModel(pg, prof) { const ms = pg.models || []; return prof ? ms.find((m) => m.name === prof) : (ms.find((m) => !m.no_tools) || ms[0]); }
 function staffCost(pg, list) {
   let total = 0, known = true;
   for (const a of list) { const m = staffModel(pg, a.profile); if (!m || !m.priced) { known = false; continue; } total += m.session * (pg.sessions_per_day || 3); }
@@ -3274,8 +3274,8 @@ function proposalCard(pg) {
     const role = h('input', { type: 'text', maxlength: String(pg.max_role || 40), 'aria-label': 'Role' }); role.value = x.role;
     const name = h('input', { type: 'text', maxlength: '30', 'aria-label': 'Name' }); name.value = x.name;
     const how = h('textarea', { rows: '3', maxlength: String(pg.max_instructions || 1500), 'aria-label': 'What they do' }); how.value = x.instructions;
-    const model = h('select', { class: 'rule-select', 'aria-label': 'Model' }, models.map((m) => h('option', { value: m.name, text: m.name + (m.priced ? ' · about ' + money(m.session) + ' a session' : '') })));
-    model.value = x.profile || (models[0] ? models[0].name : '');
+    const model = h('select', { class: 'rule-select', 'aria-label': 'Model' }, models.map((m) => h('option', { value: m.name, text: m.name + (m.no_tools ? ' · no tools (the phone\u2019s model)' : '') + (m.priced && !m.no_tools ? ' · about ' + money(m.session) + ' a session' : '') })));
+    model.value = x.profile || ((models.find((m) => !m.no_tools) || models[0] || {}).name || ''); // never the phone's model unless chosen
     const look = h('input', { type: 'checkbox' }); look.checked = !!x.read_only;
     const box = h('div', { class: 'staff-prop' + (x.on ? '' : ' off') });
     tick.addEventListener('change', () => { x.on = tick.checked; box.classList.toggle('off', !x.on); refresh(); });
@@ -3309,7 +3309,7 @@ function openStaffForm(pg, a) {
   const role = h('input', { type: 'text', maxlength: String(pg.max_role || 40), placeholder: 'e.g. Marketer', autocomplete: 'off' });
   const name = h('input', { type: 'text', maxlength: '30', placeholder: 'e.g. Mia', autocomplete: 'off' });
   const how = h('textarea', { rows: '6', maxlength: String(pg.max_instructions || 1500), placeholder: 'What they do on this project and how. Every task they do is also given the project’s brief.' });
-  const model = h('select', { class: 'rule-select', 'aria-label': 'Model' }, models.map((m) => h('option', { value: m.name, text: m.name + (m.priced ? ' · about ' + money(m.session) + ' a session' : '') })));
+  const model = h('select', { class: 'rule-select', 'aria-label': 'Model' }, models.map((m) => h('option', { value: m.name, text: m.name + (m.no_tools ? ' · no tools (the phone\u2019s model)' : '') + (m.priced && !m.no_tools ? ' · about ' + money(m.session) + ' a session' : '') })));
   const look = h('input', { type: 'checkbox' });
   const ownHours = h('input', { type: 'checkbox' });
   const oStart = h('input', { type: 'time', 'aria-label': 'Their day starts' }), oEnd = h('input', { type: 'time', 'aria-label': 'Their day ends' }), oWeek = h('input', { type: 'checkbox' });
@@ -3319,7 +3319,9 @@ function openStaffForm(pg, a) {
   const hoursBox = h('div', { class: 'field', hidden: !ownHours.checked }, h('div', { class: 'staff-grid' }, oStart, oEnd), h('label', { class: 'check' }, oWeek, ' Weekends'));
   ownHours.addEventListener('change', () => { hoursBox.hidden = !ownHours.checked; });
   const scopes = (pg.scope_groups || []).map((g) => { const c = h('input', { type: 'checkbox', value: g }); return { g, c, label: h('label', { class: 'check' }, c, ' ' + g) }; });
-  if (a) { role.value = a.role; name.value = a.name; how.value = a.instructions; model.value = a.profile || (models[0] ? models[0].name : ''); look.checked = !!a.read_only; for (const x of scopes) x.c.checked = (a.scopes || []).includes(x.g); }
+  const usual = (models.find((m) => !m.no_tools) || models[0] || {}).name || ''; // the phone's model only when chosen
+  model.value = usual;
+  if (a) { role.value = a.role; name.value = a.name; how.value = a.instructions; model.value = a.profile || usual; look.checked = !!a.read_only; for (const x of scopes) x.c.checked = (a.scopes || []).includes(x.g); }
   const save = h('button', { class: 'btn primary', type: 'button', text: a ? 'Save' : 'Hire' });
   save.addEventListener('click', async () => {
     const member = { role: role.value, name: name.value, instructions: how.value, profile: model.value, read_only: look.checked, scopes: scopes.filter((x) => x.c.checked).map((x) => x.g),

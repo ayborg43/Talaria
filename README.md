@@ -43,6 +43,15 @@ while the server cannot be reached; and with "Let the server use it" on, a profi
 tools (it answers in plain text, with a note saying so), costs nothing, and is always the last of the automatic fallbacks.
 The request waits for the phone for up to three minutes without a word before giving up, and tells the phone to stop.
 
+**Tools for the phone's own model, and commands on the phone.** In the conversation kept on the phone, the phone's model may
+search the web (DuckDuckGo's plain page, no key) and read a page, straight from the phone; use what is switched on under Your
+phone; and, with [Termux](https://termux.dev) installed and its switch on, run a bash command there. Anything that does
+something (a phone action, every command) is shown to the person first, written out, and runs only on Allow. Tools need a
+model trained for them (Qwen 2.5, Llama 3.2); the smallest ignore them. Separately, the server's agent has `phone_run`: one
+bash command in Termux on the phone, asked every time with the command written out (guard category "Run commands on your
+phone"), and only while the phone's own switch "Your server may run commands here" is on. Termux needs, once,
+`allow-external-apps = true` in `~/.termux/termux.properties`, and Android's permission for Talaria to run commands in it.
+
 With no config file, Talaria uses `openai` and reads `OPENAI_API_KEY`, as before. To keep several
 setups and switch between them, create a config file:
 
