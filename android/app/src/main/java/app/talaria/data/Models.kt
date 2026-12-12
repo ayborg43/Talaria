@@ -322,7 +322,27 @@ data class BrowserTab(val id: String = "", val url: String = "", val signin: Lis
 @Serializable data class ErrorBody(val error: String = "")
 @Serializable data class TextBody(val text: String = "")
 
-@Serializable data class NotesView(val entries: List<String> = emptyList(), val used: Int = 0, val limit: Int = 0)
+/** One note: its text, the day it was learned and how long ago, and the conversation it came from. */
+@Serializable(with = NoteEntrySerializer::class)
+data class NoteEntry(val text: String, val date: String = "", val age: String = "", val source: String = "")
+
+@Serializable private data class NoteEntryWire(val text: String = "", val date: String = "", val age: String = "", val source: String = "")
+
+/** Reads a note as the server sends it now (an object) or as older servers did (a plain string). */
+object NoteEntrySerializer : kotlinx.serialization.KSerializer<NoteEntry> {
+    override val descriptor = NoteEntryWire.serializer().descriptor
+    override fun serialize(encoder: kotlinx.serialization.encoding.Encoder, value: NoteEntry) =
+        encoder.encodeSerializableValue(NoteEntryWire.serializer(), NoteEntryWire(value.text, value.date, value.age, value.source))
+    override fun deserialize(decoder: kotlinx.serialization.encoding.Decoder): NoteEntry {
+        val json = decoder as? kotlinx.serialization.json.JsonDecoder ?: return decoder.decodeSerializableValue(NoteEntryWire.serializer()).let { NoteEntry(it.text, it.date, it.age, it.source) }
+        return when (val e = json.decodeJsonElement()) {
+            is kotlinx.serialization.json.JsonPrimitive -> NoteEntry(e.content)
+            else -> json.json.decodeFromJsonElement(NoteEntryWire.serializer(), e).let { NoteEntry(it.text, it.date, it.age, it.source) }
+        }
+    }
+}
+
+@Serializable data class NotesView(val entries: List<NoteEntry> = emptyList(), val used: Int = 0, val limit: Int = 0)
 @Serializable data class ProfileFields(val name: String = "", val tone: String = "", val avatar: String = "", val theme: String = "", val onboarded: Boolean = false)
 @Serializable data class ProfileDto(val profile: ProfileFields = ProfileFields(), val user: NotesView = NotesView(), val memory: NotesView = NotesView())
 @Serializable data class BriefDto(val available: Boolean = false, val enabled: Boolean = false, val at: String = "", val next: String = "", val last: String = "", val status: String = "")

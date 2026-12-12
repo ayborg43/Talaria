@@ -133,7 +133,7 @@ fun MemoryScreen(repo: Repo, onBack: () -> Unit, modifier: Modifier = Modifier) 
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.noteSection(
-    title: String, hint: String, target: String, entries: List<String>, used: Int, limit: Int, onEdit: (NoteEdit) -> Unit, onRemove: (NoteEdit) -> Unit,
+    title: String, hint: String, target: String, entries: List<app.talaria.data.NoteEntry>, used: Int, limit: Int, onEdit: (NoteEdit) -> Unit, onRemove: (NoteEdit) -> Unit,
 ) {
     item { SectionTitle(title) { if (limit > 0) Text("$used / $limit", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
     item { Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)) }
@@ -141,10 +141,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.noteSection(
         Panel(Modifier.fillMaxWidth()) {
             Column {
                 if (entries.isEmpty()) Text("Nothing here yet.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                entries.forEachIndexed { i, text ->
+                entries.forEachIndexed { i, note ->
+                    val text = note.text
                     if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(text, Modifier.weight(1f).padding(vertical = 6.dp), style = MaterialTheme.typography.bodyMedium)
+                        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                            Text(text, style = MaterialTheme.typography.bodyMedium)
+                            if (note.age.isNotBlank()) Text(note.age, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         IconButton(onClick = { onEdit(NoteEdit(target, i, text)) }) { Icon(Ti.Edit, "Edit note", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                         IconButton(onClick = { onRemove(NoteEdit(target, i, text)) }) { Icon(Ti.Trash, "Forget note", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }

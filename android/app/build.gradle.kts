@@ -15,8 +15,8 @@ android {
         applicationId = "app.talaria"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.5.0"
+        versionCode = 15
+        versionName = "0.5.1"
 
         // The on-phone model (llama.cpp) is built for 64-bit Arm only: every phone fast enough to run one is.
         ndk { abiFilters += "arm64-v8a" }
